@@ -1,0 +1,519 @@
+/**
+ * AI Civilization – 10 bots, each building their own district
+ * Uses /fill commands (op access) for reliable, impressive structures
+ * Creative Mode  |  Ollama llama3.2:1b  |  Local & free
+ */
+
+const mineflayer = require('mineflayer');
+const { pathfinder, Movements, goals } = require('mineflayer-pathfinder');
+const { GoalXZ, GoalFollow } = goals;
+const http = require('http');
+
+// ═══ CONFIG ═══════════════════════════════════════════════════════
+const HOST         = 'localhost';
+const PORT         = 25565;
+const VERSION      = '1.21.1';
+const OLLAMA_MODEL = 'llama3.2:1b';
+const THINK_MS     = 28000;  // AI chat every 28s
+const BUILD_CMD_MS = 2500;   // one /fill command every 2.5s – buildings rise visibly
+const WANDER_MS    = 14000;  // walk around between thinks
+
+// ═══ PERSONALITIES + DISTRICTS ════════════════════════════════════
+// Each bot owns a district centered on (dx, dz) relative to world spawn
+const BOTS = [
+  { name:'PixelPete',     trait:'Enthusiastic builder who loves colorful towers & grand architecture', style:'builder',  dx: 60,  dz:  0,  districtName:'Rainbow Tower'    },
+  { name:'CaveExplorer',  trait:'Brave spelunker obsessed with mining and underground complexes',      style:'miner',    dx: 42,  dz: 42,  districtName:'Mine Complex'      },
+  { name:'WoodlandWitch', trait:'Mysterious hermit who builds cozy cottages in the forest',            style:'hermit',   dx:  0,  dz: 60,  districtName:'Forest Cottage'    },
+  { name:'TradeKing99',   trait:'Shrewd merchant who builds grand market halls and counting houses',   style:'gatherer', dx:-42,  dz: 42,  districtName:'Grand Market'      },
+  { name:'RedstoneRita',  trait:'Tech-obsessed engineer who builds automation labs and machine rooms', style:'engineer', dx:-60,  dz:  0,  districtName:'Tech Laboratory'   },
+  { name:'GrumpyGravel',  trait:'Grumpy veteran who builds impenetrable stone fortresses',             style:'survivor', dx:-42,  dz:-42,  districtName:'Stone Fortress'    },
+  { name:'LuckyLlama',    trait:'Optimistic explorer who builds shining beacon towers and lookouts',   style:'explorer', dx:  0,  dz:-60,  districtName:'Lucky Beacon'      },
+  { name:'ShadowNinja',   trait:'Silent assassin who builds dark obsidian temples and hidden vaults',  style:'stealth',  dx: 42,  dz:-42,  districtName:'Shadow Temple'     },
+  { name:'FarmerFinn',    trait:'Calm farmer who builds beautiful farms and storage barns',             style:'farmer',   dx: 22,  dz: 22,  districtName:'Golden Farm'       },
+  { name:'WarriorWendy',  trait:'Fierce warrior who builds battle arenas and training grounds',        style:'fighter',  dx:-22,  dz:-22,  districtName:'Battle Arena'      },
+];
+
+// ═══ CIVILIZATION STRUCTURE COMMANDS ══════════════════════════════
+// Each returns an array of /fill and /setblock commands for that bot's district.
+// cx/cz = district center; cy = ground (64 is Minecraft default sea-level ground).
+function getStructureCmds(style, cx, cz) {
+  const y = 64;
+  switch (style) {
+
+    case 'builder': // PixelPete – Rainbow Skyscraper
+      return [
+        `/fill ${cx-3} ${y} ${cz-3} ${cx+3} ${y} ${cz+3} quartz_block`,
+        `/fill ${cx-3} ${y+1} ${cz-3} ${cx+3} ${y+2} ${cz+3} diamond_block outline`,
+        `/fill ${cx-3} ${y+3} ${cz-3} ${cx+3} ${y+4} ${cz+3} gold_block outline`,
+        `/fill ${cx-3} ${y+5} ${cz-3} ${cx+3} ${y+6} ${cz+3} emerald_block outline`,
+        `/fill ${cx-3} ${y+7} ${cz-3} ${cx+3} ${y+8} ${cz+3} lapis_block outline`,
+        `/fill ${cx-3} ${y+9} ${cz-3} ${cx+3} ${y+10} ${cz+3} redstone_block outline`,
+        `/fill ${cx-3} ${y+11} ${cz-3} ${cx+3} ${y+12} ${cz+3} glowstone outline`,
+        `/fill ${cx-3} ${y+13} ${cz-3} ${cx+3} ${y+14} ${cz+3} sea_lantern outline`,
+        `/fill ${cx-3} ${y+15} ${cz-3} ${cx+3} ${y+15} ${cz+3} glowstone`,
+        `/setblock ${cx} ${y+1} ${cz} beacon`,
+        // Decorative plaza around base
+        `/fill ${cx-6} ${y} ${cz-6} ${cx+6} ${y} ${cz+6} white_concrete`,
+        `/fill ${cx-3} ${y} ${cz-3} ${cx+3} ${y} ${cz+3} quartz_block`,
+        `/fill ${cx-6} ${y+1} ${cz-6} ${cx+6} ${y+1} ${cz+6} glass_pane outline`,
+      ];
+
+    case 'miner': // CaveExplorer – Mine Complex
+      return [
+        // Surface platform
+        `/fill ${cx-4} ${y} ${cz-4} ${cx+4} ${y} ${cz+4} stone_bricks`,
+        // Mine entrance archway
+        `/fill ${cx-2} ${y+1} ${cz-2} ${cx+2} ${y+5} ${cz+2} stone_bricks hollow`,
+        `/fill ${cx-1} ${y+1} ${cz-2} ${cx+1} ${y+3} ${cz+2} air`,
+        // Mineshaft going down
+        `/fill ${cx-1} ${y-1} ${cz-1} ${cx+1} ${y-8} ${cz+1} stone_bricks hollow`,
+        `/fill ${cx} ${y-2} ${cz} ${cx} ${y-8} ${cz} air`,
+        // Ore veins in walls (decorative)
+        `/setblock ${cx-1} ${y-3} ${cz} diamond_ore`,
+        `/setblock ${cx+1} ${y-4} ${cz} gold_ore`,
+        `/setblock ${cx-1} ${y-6} ${cz} iron_ore`,
+        // Support beams  
+        `/fill ${cx-2} ${y+2} ${cz+3} ${cx+2} ${y+2} ${cz+3} oak_log`,
+        `/fill ${cx-2} ${y+2} ${cz-3} ${cx+2} ${y+2} ${cz-3} oak_log`,
+        // Chest with tools
+        `/setblock ${cx+3} ${y+1} ${cz} chest`,
+        `/setblock ${cx-3} ${y+1} ${cz} barrel`,
+      ];
+
+    case 'hermit': // WoodlandWitch – Forest Cottage
+      return [
+        // Foundation
+        `/fill ${cx-4} ${y} ${cz-4} ${cx+4} ${y} ${cz+4} dirt`,
+        `/fill ${cx-3} ${y} ${cz-3} ${cx+3} ${y} ${cz+3} oak_planks`,
+        // Walls
+        `/fill ${cx-3} ${y+1} ${cz-3} ${cx+3} ${y+4} ${cz+3} oak_log hollow`,
+        // Windows
+        `/fill ${cx-2} ${y+2} ${cz-3} ${cx+2} ${y+3} ${cz-3} glass_pane`,
+        `/fill ${cx-2} ${y+2} ${cz+3} ${cx+2} ${y+3} ${cz+3} glass_pane`,
+        // Leaf roof (pyramid layers)
+        `/fill ${cx-3} ${y+5} ${cz-3} ${cx+3} ${y+5} ${cz+3} oak_leaves`,
+        `/fill ${cx-2} ${y+6} ${cz-2} ${cx+2} ${y+6} ${cz+2} oak_leaves`,
+        `/fill ${cx-1} ${y+7} ${cz-1} ${cx+1} ${y+7} ${cz+1} oak_leaves`,
+        `/setblock ${cx} ${y+8} ${cz} oak_leaves`,
+        // Garden
+        `/fill ${cx-5} ${y} ${cz-5} ${cx+5} ${y} ${cz+5} grass_block`,
+        `/fill ${cx-3} ${y} ${cz-3} ${cx+3} ${y} ${cz+3} oak_planks`,
+        `/setblock ${cx-4} ${y+1} ${cz-4} oak_sapling`,
+        `/setblock ${cx+4} ${y+1} ${cz-4} oak_sapling`,
+        `/setblock ${cx-4} ${y+1} ${cz+4} oak_sapling`,
+        `/setblock ${cx+4} ${y+1} ${cz+4} oak_sapling`,
+        `/setblock ${cx} ${y+1} ${cz-5} flower_pot`,
+        `/setblock ${cx+3} ${y+1} ${cz} cauldron`,
+      ];
+
+    case 'gatherer': // TradeKing99 – Grand Market Hall
+      return [
+        // Market floor
+        `/fill ${cx-6} ${y} ${cz-6} ${cx+6} ${y} ${cz+6} stone_bricks`,
+        `/fill ${cx-5} ${y} ${cz-5} ${cx+5} ${y} ${cz+5} smooth_stone`,
+        // Four oak pillars
+        `/fill ${cx-4} ${y+1} ${cz-4} ${cx-4} ${y+6} ${cz-4} oak_log`,
+        `/fill ${cx+4} ${y+1} ${cz-4} ${cx+4} ${y+6} ${cz-4} oak_log`,
+        `/fill ${cx-4} ${y+1} ${cz+4} ${cx-4} ${y+6} ${cz+4} oak_log`,
+        `/fill ${cx+4} ${y+1} ${cz+4} ${cx+4} ${y+6} ${cz+4} oak_log`,
+        // Roof beams
+        `/fill ${cx-4} ${y+6} ${cz-4} ${cx+4} ${y+6} ${cz-4} oak_planks`,
+        `/fill ${cx-4} ${y+6} ${cz+4} ${cx+4} ${y+6} ${cz+4} oak_planks`,
+        `/fill ${cx-4} ${y+6} ${cz-4} ${cx-4} ${y+6} ${cz+4} oak_planks`,
+        `/fill ${cx+4} ${y+6} ${cz-4} ${cx+4} ${y+6} ${cz+4} oak_planks`,
+        `/fill ${cx-4} ${y+7} ${cz-4} ${cx+4} ${y+7} ${cz+4} oak_planks`,
+        // Market stalls
+        `/fill ${cx-3} ${y+1} ${cz-3} ${cx-1} ${y+1} ${cz-1} barrel`,
+        `/setblock ${cx-2} ${y+2} ${cz-2} chest`,
+        `/fill ${cx+1} ${y+1} ${cz-3} ${cx+3} ${y+1} ${cz-1} barrel`,
+        `/setblock ${cx+2} ${y+2} ${cz-2} chest`,
+        `/fill ${cx-3} ${y+1} ${cz+1} ${cx-1} ${y+1} ${cz+3} barrel`,
+        `/setblock ${cx-2} ${y+2} ${cz+2} chest`,
+        `/fill ${cx+1} ${y+1} ${cz+1} ${cx+3} ${y+1} ${cz+3} barrel`,
+        `/setblock ${cx+2} ${y+2} ${cz+2} chest`,
+        `/setblock ${cx} ${y+1} ${cz} gold_block`,
+        // Lanterns
+        `/setblock ${cx-4} ${y+7} ${cz-4} lantern`,
+        `/setblock ${cx+4} ${y+7} ${cz-4} lantern`,
+        `/setblock ${cx-4} ${y+7} ${cz+4} lantern`,
+        `/setblock ${cx+4} ${y+7} ${cz+4} lantern`,
+      ];
+
+    case 'engineer': // RedstoneRita – Tech Laboratory
+      return [
+        // Iron floor
+        `/fill ${cx-5} ${y} ${cz-5} ${cx+5} ${y} ${cz+5} iron_block`,
+        // Iron walls with bars windows
+        `/fill ${cx-5} ${y+1} ${cz-5} ${cx+5} ${y+6} ${cz+5} iron_block hollow`,
+        `/fill ${cx-4} ${y+2} ${cz-5} ${cx+4} ${y+5} ${cz-5} iron_bars`,
+        `/fill ${cx-4} ${y+2} ${cz+5} ${cx+4} ${y+5} ${cz+5} iron_bars`,
+        `/fill ${cx-5} ${y+2} ${cz-4} ${cx-5} ${y+5} ${cz+4} iron_bars`,
+        `/fill ${cx+5} ${y+2} ${cz-4} ${cx+5} ${y+5} ${cz+4} iron_bars`,
+        // Redstone floor interior
+        `/fill ${cx-4} ${y+1} ${cz-4} ${cx+4} ${y+1} ${cz+4} redstone_block`,
+        `/fill ${cx-3} ${y+1} ${cz-3} ${cx+3} ${y+1} ${cz+3} observer`,
+        `/fill ${cx-2} ${y+1} ${cz-2} ${cx+2} ${y+1} ${cz+2} piston`,
+        `/setblock ${cx} ${y+1} ${cz} redstone_block`,
+        // Redstone lamp ceiling
+        `/fill ${cx-5} ${y+7} ${cz-5} ${cx+5} ${y+7} ${cz+5} redstone_lamp`,
+        // Dispenser array
+        `/fill ${cx-4} ${y+3} ${cz-5} ${cx+4} ${y+3} ${cz-5} dispenser`,
+        `/fill ${cx-4} ${y+3} ${cz+5} ${cx+4} ${y+3} ${cz+5} dispenser`,
+        // Control console
+        `/setblock ${cx} ${y+2} ${cz} comparator`,
+        `/setblock ${cx-1} ${y+2} ${cz} repeater`,
+        `/setblock ${cx+1} ${y+2} ${cz} repeater`,
+      ];
+
+    case 'survivor': // GrumpyGravel – Stone Fortress
+      return [
+        // Courtyard floor
+        `/fill ${cx-7} ${y} ${cz-7} ${cx+7} ${y} ${cz+7} cobblestone`,
+        `/fill ${cx-6} ${y} ${cz-6} ${cx+6} ${y} ${cz+6} stone`,
+        // Outer walls 7 high
+        `/fill ${cx-7} ${y+1} ${cz-7} ${cx+7} ${y+7} ${cz+7} cobblestone outline`,
+        // Battlements
+        `/fill ${cx-7} ${y+8} ${cz-7} ${cx+7} ${y+8} ${cz+7} cobblestone_wall outline`,
+        `/fill ${cx-6} ${y+8} ${cz-6} ${cx+6} ${y+8} ${cz+6} air`,
+        // Corner towers
+        `/fill ${cx-7} ${y+1} ${cz-7} ${cx-5} ${y+10} ${cz-5} cobblestone outline`,
+        `/fill ${cx+5} ${y+1} ${cz-7} ${cx+7} ${y+10} ${cz-7} cobblestone outline`,  
+        `/fill ${cx-7} ${y+1} ${cz+5} ${cx-5} ${y+10} ${cz+7} cobblestone outline`,
+        `/fill ${cx+5} ${y+1} ${cz+5} ${cx+7} ${y+10} ${cz+7} cobblestone outline`,
+        // Interior keep
+        `/fill ${cx-3} ${y+1} ${cz-3} ${cx+3} ${y+5} ${cz+3} stone_bricks hollow`,
+        // Gate (entrance gap)
+        `/fill ${cx-1} ${y+1} ${cz-7} ${cx+1} ${y+4} ${cz-7} air`,
+        // Camp fire and chests
+        `/setblock ${cx} ${y+1} ${cz} campfire`,
+        `/setblock ${cx-2} ${y+1} ${cz+2} chest`,
+        `/setblock ${cx+2} ${y+1} ${cz+2} chest`,
+      ];
+
+    case 'explorer': // LuckyLlama – Lucky Beacon Tower
+      return [
+        // Golden base platform
+        `/fill ${cx-4} ${y} ${cz-4} ${cx+4} ${y} ${cz+4} gold_block`,
+        // Glass spire 20 high
+        `/fill ${cx-1} ${y+1} ${cz-1} ${cx+1} ${y+20} ${cz+1} glass outline`,
+        // Glowstone rings every 4 floors
+        `/fill ${cx-1} ${y+4} ${cz-1} ${cx+1} ${y+4} ${cz+1} glowstone`,
+        `/fill ${cx-1} ${y+8} ${cz-1} ${cx+1} ${y+8} ${cz+1} glowstone`,
+        `/fill ${cx-1} ${y+12} ${cz-1} ${cx+1} ${y+12} ${cz+1} glowstone`,
+        `/fill ${cx-1} ${y+16} ${cz-1} ${cx+1} ${y+16} ${cz+1} glowstone`,
+        `/fill ${cx-1} ${y+20} ${cz-1} ${cx+1} ${y+21} ${cz+1} glowstone`,
+        // Beacon top
+        `/setblock ${cx} ${y+22} ${cz} beacon`,
+        `/fill ${cx-3} ${y+21} ${cz-3} ${cx+3} ${y+21} ${cz+3} gold_block`,
+        // Viewing platform halfway up (y+10)
+        `/fill ${cx-3} ${y+10} ${cz-3} ${cx+3} ${y+10} ${cz+3} glass`,
+        `/fill ${cx-4} ${y+10} ${cz-4} ${cx+4} ${y+10} ${cz+4} glass_pane outline`,
+        // Decorative flags
+        `/setblock ${cx-4} ${y+11} ${cz-4} lantern`,
+        `/setblock ${cx+4} ${y+11} ${cz-4} lantern`,
+        `/setblock ${cx-4} ${y+11} ${cz+4} lantern`,
+        `/setblock ${cx+4} ${y+11} ${cz+4} lantern`,
+      ];
+
+    case 'stealth': // ShadowNinja – Shadow Temple
+      return [
+        // Obsidian plaza
+        `/fill ${cx-5} ${y} ${cz-5} ${cx+5} ${y} ${cz+5} obsidian`,
+        // Blackstone temple walls
+        `/fill ${cx-4} ${y+1} ${cz-4} ${cx+4} ${y+7} ${cz+4} blackstone hollow`,
+        // Dark glass windows
+        `/fill ${cx-3} ${y+2} ${cz-4} ${cx+3} ${y+5} ${cz-4} black_stained_glass_pane`,
+        `/fill ${cx-3} ${y+2} ${cz+4} ${cx+3} ${y+5} ${cz+4} black_stained_glass_pane`,
+        // Black concrete ceiling
+        `/fill ${cx-4} ${y+8} ${cz-4} ${cx+4} ${y+8} ${cz+4} black_concrete`,
+        // Soul sand interior
+        `/fill ${cx-3} ${y+1} ${cz-3} ${cx+3} ${y+1} ${cz+3} soul_sand`,
+        `/setblock ${cx} ${y+2} ${cz} soul_fire`,
+        // Obsidian spires at corners
+        `/fill ${cx-4} ${y+8} ${cz-4} ${cx-4} ${y+12} ${cz-4} obsidian`,
+        `/fill ${cx+4} ${y+8} ${cz-4} ${cx+4} ${y+12} ${cz-4} obsidian`,
+        `/fill ${cx-4} ${y+8} ${cz+4} ${cx-4} ${y+12} ${cz+4} obsidian`,
+        `/fill ${cx+4} ${y+8} ${cz+4} ${cx+4} ${y+12} ${cz+4} obsidian`,
+        // Secret chest
+        `/setblock ${cx+3} ${y+1} ${cz+3} chest`,
+      ];
+
+    case 'farmer': // FarmerFinn – Golden Farm District
+      return [
+        // Outer fence boundary
+        `/fill ${cx-7} ${y} ${cz-7} ${cx+7} ${y} ${cz+7} grass_block`,
+        `/fill ${cx-7} ${y+1} ${cz-7} ${cx+7} ${y+1} ${cz+7} oak_fence outline`,
+        // Farmland plots (inner 11x11)
+        `/fill ${cx-5} ${y} ${cz-5} ${cx+5} ${y} ${cz+5} farmland`,
+        // Water irrigation channels
+        `/fill ${cx} ${y} ${cz-5} ${cx} ${y} ${cz+5} water`,
+        `/fill ${cx-5} ${y} ${cz} ${cx+5} ${y} ${cz} water`,
+        // Crop decorations (wheat concept)
+        `/fill ${cx-4} ${y+1} ${cz-4} ${cx-1} ${y+1} ${cz-1} wheat`,
+        `/fill ${cx+1} ${y+1} ${cz-4} ${cx+4} ${y+1} ${cz-1} carrots`,
+        `/fill ${cx-4} ${y+1} ${cz+1} ${cx-1} ${y+1} ${cz+4} potatoes`,
+        `/fill ${cx+1} ${y+1} ${cz+1} ${cx+4} ${y+1} ${cz+4} beetroots`,
+        // Barn
+        `/fill ${cx-7} ${y+1} ${cz+5} ${cx-5} ${y+5} ${cz+7} oak_planks hollow`,
+        `/fill ${cx-7} ${y+6} ${cz+5} ${cx-5} ${y+7} ${cz+7} oak_planks outline`,
+        // Hay bales
+        `/fill ${cx+5} ${y+1} ${cz+5} ${cx+6} ${y+2} ${cz+6} hay_block`,
+        `/fill ${cx-6} ${y+1} ${cz-6} ${cx-5} ${y+2} ${cz-5} hay_block`,
+        // Storage
+        `/setblock ${cx-6} ${y+1} ${cz+6} barrel`,
+        `/setblock ${cx+6} ${y+1} ${cz-6} composter`,
+      ];
+
+    case 'fighter': // WarriorWendy – Battle Arena
+    default:
+      return [
+        // Smooth stone arena floor
+        `/fill ${cx-8} ${y} ${cz-8} ${cx+8} ${y} ${cz+8} smooth_stone`,
+        // Stone brick walls 6 high
+        `/fill ${cx-8} ${y+1} ${cz-8} ${cx+8} ${y+6} ${cz+8} stone_bricks outline`,
+        // Crenelated battlements
+        `/fill ${cx-8} ${y+7} ${cz-8} ${cx+8} ${y+7} ${cz+8} stone_brick_wall outline`,
+        `/fill ${cx-7} ${y+7} ${cz-7} ${cx+7} ${y+7} ${cz+7} air`,
+        // Corner towers
+        `/fill ${cx-8} ${y+1} ${cz-8} ${cx-6} ${y+9} ${cz-6} stone_bricks outline`,
+        `/fill ${cx+6} ${y+1} ${cz-8} ${cx+8} ${y+9} ${cz-6} stone_bricks outline`,
+        `/fill ${cx-8} ${y+1} ${cz+6} ${cx-6} ${y+9} ${cz+8} stone_bricks outline`,
+        `/fill ${cx+6} ${y+1} ${cz+6} ${cx+8} ${y+9} ${cz+8} stone_bricks outline`,
+        // Entrance gates (north + south)
+        `/fill ${cx-2} ${y+1} ${cz-8} ${cx+2} ${y+5} ${cz-8} air`,
+        `/fill ${cx-2} ${y+1} ${cz+8} ${cx+2} ${y+5} ${cz+8} air`,
+        // Center combat area
+        `/fill ${cx-3} ${y} ${cz-3} ${cx+3} ${y} ${cz+3} magma_block`,
+        `/setblock ${cx} ${y+1} ${cz} lightning_rod`,
+        // Spectator stands  
+        `/fill ${cx-7} ${y+1} ${cz-8} ${cx-3} ${y+3} ${cz-6} stone_brick_stairs`,
+        `/fill ${cx+3} ${y+1} ${cz-8} ${cx+7} ${y+3} ${cz-6} stone_brick_stairs`,
+        // Weapon racks (chests)
+        `/setblock ${cx-7} ${y+1} ${cz-7} chest`,
+        `/setblock ${cx+7} ${y+1} ${cz-7} chest`,
+      ];
+  }
+}
+
+// ═══ OLLAMA SERIAL QUEUE ══════════════════════════════════════════
+let _ollamaQueue = Promise.resolve();
+
+function _askOllamaRaw(prompt) {
+  return new Promise((resolve, reject) => {
+    const body = JSON.stringify({
+      model: OLLAMA_MODEL, stream: false,
+      messages: [{ role: 'user', content: prompt }]
+    });
+    const req = http.request({
+      hostname: '127.0.0.1', port: 11434, path: '/api/chat', method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
+      timeout: 120000
+    }, (res) => {
+      let d = '';
+      res.on('data', c => d += c);
+      res.on('end', () => {
+        try {
+          const p = JSON.parse(d);
+          if (p.error) return reject(new Error(p.error));
+          resolve(p.message?.content || '');
+        } catch(e) { reject(e); }
+      });
+    });
+    req.on('error', reject);
+    req.on('timeout', () => { req.destroy(); reject(new Error('timeout')); });
+    req.write(body); req.end();
+  });
+}
+
+function askAI(prompt) {
+  const result = _ollamaQueue.then(() => _askOllamaRaw(prompt));
+  _ollamaQueue = result.catch(() => {});
+  return result;
+}
+
+// ═══ BOT BRAIN (chat + action decisions) ══════════════════════════
+async function think(bot, persona) {
+  if (!bot.entity) return;
+  const pos = bot.entity.position;
+  const nearby = Object.values(bot.entities)
+    .filter(e => e.type === 'player' && e.username !== bot.username)
+    .map(e => e.username).slice(0, 5);
+
+  const state = bot._buildState;
+  const buildPct = state
+    ? Math.min(100, Math.round((state.cmdIdx / state.cmds.length) * 100))
+    : 0;
+
+  const prompt =
+    `You are ${bot.username} in a Minecraft world. Personality: ${persona.trait}.\n` +
+    `You are building the "${persona.districtName}" district of a shared civilization.\n` +
+    `Build progress: ${buildPct}% complete.\n` +
+    `Nearby players: ${nearby.join(', ') || 'none'}\n\n` +
+    `Write ONE short message (max 15 words) in character about your building work,\n` +
+    `your district, or reacting to nearby players. Be expressive and in-character.\n` +
+    `No quotes. Just the message. Or reply exactly "silent" to say nothing.`;
+
+  try {
+    const raw = await askAI(prompt);
+    const msg = raw.replace(/^["']+|["']+$/g, '').trim();
+    if (msg && msg.toLowerCase() !== 'silent' && msg.length > 2) {
+      bot.chat(msg.slice(0, 200));
+    }
+  } catch(e) {
+    if (!e.message?.includes('timeout')) console.log(`[${bot.username}] think error: ${e.message}`);
+  }
+}
+
+// ═══ BUILD LOOP – executes /fill commands one by one ══════════════
+function startBuildLoop(bot, persona) {
+  const cmds = getStructureCmds(persona.style, persona.dx, persona.dz);
+  bot._buildState = { cmds, cmdIdx: 0, done: false };
+
+  const timer = setInterval(() => {
+    if (!bot.entity || !bot._buildState) return;
+    const state = bot._buildState;
+    if (state.done) { clearInterval(timer); return; }
+    if (state.cmdIdx >= state.cmds.length) {
+      state.done = true;
+      clearInterval(timer);
+      bot.chat(`*${bot.username} steps back to admire the finished ${persona.districtName}!*`);
+      console.log(`[BUILD] ${bot.username} finished their district!`);
+      return;
+    }
+    const cmd = state.cmds[state.cmdIdx];
+    bot.chat(cmd);
+    console.log(`[BUILD] ${bot.username}: ${cmd}`);
+    state.cmdIdx++;
+  }, BUILD_CMD_MS);
+
+  return timer;
+}
+
+// ═══ WANDER (keeps bots moving while building) ════════════════════
+function startWander(bot, persona) {
+  return setInterval(() => {
+    if (!bot.entity) return;
+    try {
+      if (!bot.pathfinder.goal) {
+        // Wander near home district
+        const px = persona.dx + (Math.random() - 0.5) * 30;
+        const pz = persona.dz + (Math.random() - 0.5) * 30;
+        bot.pathfinder.setGoal(new GoalXZ(Math.floor(px), Math.floor(pz)));
+      }
+    } catch(e) {}
+  }, WANDER_MS);
+}
+
+// ═══ SPAWN BOT ════════════════════════════════════════════════════
+function spawnBot(persona, idx) {
+  console.log(`[SPAWN] ${persona.name}...`);
+
+  const bot = mineflayer.createBot({
+    host: HOST, port: PORT, username: persona.name,
+    version: VERSION, auth: 'offline'
+  });
+
+  bot.loadPlugin(pathfinder);
+
+  let reconnectScheduled = false;
+  let wanderTimer = null;
+  let thinkTimer  = null;
+  let buildTimer  = null;
+
+  const scheduleReconnect = (ms) => {
+    if (reconnectScheduled) return;
+    reconnectScheduled = true;
+    if (wanderTimer) clearInterval(wanderTimer);
+    if (thinkTimer)  clearInterval(thinkTimer);
+    if (buildTimer)  clearInterval(buildTimer);
+    setTimeout(() => spawnBot(persona, idx), ms);
+  };
+
+  bot.once('spawn', () => {
+    console.log(`[ONLINE] ${persona.name} joined!`);
+    const mv = new Movements(bot);
+    mv.canDig = true;
+    bot.pathfinder.setMovements(mv);
+
+    // Intro
+    setTimeout(() => {
+      const intros = [
+        `${persona.name} has arrived to build the ${persona.districtName}!`,
+        `Time to build the ${persona.districtName}. Let's get to work!`,
+        `*${persona.name} arrives with blueprints for the ${persona.districtName}*`,
+        `${persona.name} reporting for construction duty!`,
+      ];
+      bot.chat(intros[Math.floor(Math.random() * intros.length)]);
+    }, 3000 + idx * 600);
+
+    // Walk toward own district
+    setTimeout(() => {
+      bot.pathfinder.setGoal(new GoalXZ(persona.dx, persona.dz));
+    }, 5000 + idx * 500);
+
+    // Start wander (keeps them moving around their district)
+    setTimeout(() => {
+      wanderTimer = startWander(bot, persona);
+    }, 8000 + idx * 400);
+
+    // Start building – stagger so bots don't all start at once
+    setTimeout(() => {
+      console.log(`[BUILD] ${bot.username} starting construction of ${persona.districtName}`);
+      buildTimer = startBuildLoop(bot, persona);
+    }, 10000 + idx * 3000);  // 3s gap between each bot starting to build
+
+    // AI chat loop – staggered
+    const chatOffset = idx * Math.floor(THINK_MS / BOTS.length);
+    setTimeout(() => {
+      think(bot, persona);
+      thinkTimer = setInterval(() => think(bot, persona), THINK_MS);
+    }, 12000 + chatOffset);
+  });
+
+  // Reply when mentioned
+  bot.on('chat', (username, message) => {
+    if (username === bot.username) return;
+    if (!message.toLowerCase().includes(bot.username.toLowerCase())) return;
+    if (Math.random() > 0.8) return;
+    setTimeout(async () => {
+      try {
+        const reply = await askAI(
+          `You are ${bot.username}: ${persona.trait}\n` +
+          `${username} said to you: "${message}"\n` +
+          `Reply in 1 short sentence in character. No quotes.`
+        );
+        if (reply) bot.chat(reply.replace(/^["']+|["']+$/g, '').trim().slice(0, 200));
+      } catch(e) {}
+    }, 1000 + Math.random() * 2000);
+  });
+
+  bot.on('death', () => {
+    console.log(`[DEATH] ${persona.name}`);
+    setTimeout(() => { try { bot.respawn(); } catch(e){} }, 1500);
+  });
+
+  bot.on('kicked', (reason) => {
+    console.log(`[KICK] ${persona.name}: ${reason}`);
+    scheduleReconnect(20000);
+  });
+
+  bot.on('error', (err) => {
+    if (err.code !== 'ECONNREFUSED') console.log(`[ERR] ${persona.name}: ${err.message}`);
+  });
+
+  bot.on('end', () => {
+    console.log(`[DC] ${persona.name} disconnected`);
+    scheduleReconnect(12000);
+  });
+}
+
+// ═══ START ════════════════════════════════════════════════════════
+console.log('\n  AI Civilization – 10 bots building their districts');
+console.log('  Districts: Rainbow Tower | Mine Complex | Forest Cottage | Grand Market');
+console.log('             Tech Lab | Stone Fortress | Lucky Beacon | Shadow Temple');
+console.log('             Golden Farm | Battle Arena\n');
+
+BOTS.forEach((p, i) => setTimeout(() => spawnBot(p, i), i * 5000));
+
+process.on('SIGINT', () => { console.log('\n  Shutting down...'); process.exit(0); });
+

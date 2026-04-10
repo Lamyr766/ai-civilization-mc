@@ -1,0 +1,32 @@
+# Minecraft server runtime files
+server/world/
+server/world_nether/
+server/world_the_end/
+server/logs/
+server/cache/
+server/libraries/
+server/versions/
+server/*.jar
+server/paper.jar.bak
+server/banned-players.json
+server/banned-ips.json
+server/usercache.json
+server/whitelist.json
+server/crash-reports/
+server/plugins/
+
+# Node
+bots/node_modules/
+bots/package-lock.json
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Launcher temp files
+report_log.txt
+launcher_check.txt
+check_git.py
+git_status.json
+setup_github.bat

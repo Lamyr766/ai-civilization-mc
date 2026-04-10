@@ -1,0 +1,62 @@
+[
+  {
+    "uuid": "db76e4fd-7ac4-3356-9e02-e62f7897052a",
+    "name": "CaveExplorer",
+    "level": 4,
+    "bypassesPlayerLimit": false
+  },
+  {
+    "uuid": "1311e1ff-457b-30d9-8b33-5a3cd357b140",
+    "name": "PixelPete",
+    "level": 4,
+    "bypassesPlayerLimit": false
+  },
+  {
+    "uuid": "a48fd16e-a260-3052-a524-eee9b3ef33e7",
+    "name": "GrumpyGravel",
+    "level": 4,
+    "bypassesPlayerLimit": false
+  },
+  {
+    "uuid": "3a0341ca-4065-3715-9685-25df10a81e1e",
+    "name": "WoodlandWitch",
+    "level": 4,
+    "bypassesPlayerLimit": false
+  },
+  {
+    "uuid": "24f1aace-82be-3f5f-8c0f-cc0c690c4beb",
+    "name": "RedstoneRita",
+    "level": 4,
+    "bypassesPlayerLimit": false
+  },
+  {
+    "uuid": "6f42c498-44db-3e68-b4a3-5a3086f9048d",
+    "name": "TradeKing99",
+    "level": 4,
+    "bypassesPlayerLimit": false
+  },
+  {
+    "uuid": "6edbc1b6-0c76-3e9d-bb42-06c8e5e5a84b",
+    "name": "ShadowNinja",
+    "level": 4,
+    "bypassesPlayerLimit": false
+  },
+  {
+    "uuid": "905de57e-7205-3005-a191-cbef3d3c8e8d",
+    "name": "FarmerFinn",
+    "level": 4,
+    "bypassesPlayerLimit": false
+  },
+  {
+    "uuid": "4dc610af-a64a-3b78-9f15-2546e86a127f",
+    "name": "WarriorWendy",
+    "level": 4,
+    "bypassesPlayerLimit": false
+  },
+  {
+    "uuid": "8d66bd33-29cc-3d24-9910-b3fb42db010a",
+    "name": "LuckyLlama",
+    "level": 4,
+    "bypassesPlayerLimit": false
+  }
+]
