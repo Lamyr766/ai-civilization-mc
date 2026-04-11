@@ -1,0 +1,51 @@
+# Changelog
+
+## [v2.1.0]
+
+### Added
+- GUI Launcher (`LAUNCHER.bat`) — opens in browser, one-click start/stop for everything
+- Live system status panel with indicators for Java, Node.js, Ollama, AI model, server and bot packages
+- Live console log tabs (Server / Bots / Ollama) inside the launcher
+- Update Everything button — pulls latest Ollama model and refreshes npm packages live
+- AI Citizens grid with online/offline glow indicators
+- GitHub Actions CI/CD — auto-builds and publishes release zip on every version tag
+- `CHANGELOG.md` for structured release notes
+
+### Changed
+- Switched AI backend from Groq cloud API to **Ollama** (local, free, no API keys, no limits)
+- Rebuilt bot connection system with exponential backoff reconnect
+- Added `state.alive` flag to stop stale think intervals on disconnect
+- Disabled pathfinder parkour and capped maxDropDown to reduce bot crashes
+- Global uncaught exception and unhandled rejection handlers in bots.js
+
+### Fixed
+- WoodlandWitch and other bots crashing in rapid reconnect loops
+- Java version check false-failing in batch scripts
+- Bot think intervals continuing to fire after disconnect
+- `[object Object]` errors from Puter.js response parsing
+
+---
+
+## [v2.0.0]
+
+### Added
+- 10 autonomous AI bot players with unique personalities
+- Pre-compiled AIGovernor-2.0.0.jar (no Maven/build required)
+- Paper 1.21.1 pre-bundled in release zip
+- `SETUP.bat` — installs Ollama and pulls AI model automatically
+- Switched from Groq to Ollama for local free AI
+
+### Fixed
+- Maven build step failing on most Windows setups
+- Groq rate limit errors (6,000 TPM free tier too restrictive)
+- Model `llama3-8b-8192` deprecated by Groq
+
+---
+
+## [v1.0.0]
+
+### Added
+- Initial release
+- Paper 1.21.1 Minecraft server
+- AIGovernor plugin using Groq API
+- Basic bot framework
