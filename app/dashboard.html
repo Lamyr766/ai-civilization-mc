@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Civilization</title>
+<style>
+:root { --bg:#12201c; --panel:#1a2c26; --line:#2d463d; --ink:#ecf1e6; --dim:#9db3a7; --gold:#f0b94a; --red:#ef7b63; --green:#84c96a; --r:10px; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 "Segoe UI",system-ui,sans-serif; }
+h1,h2,h3,p { margin:0; } h2 { font-size:15px; font-weight:650; }
+button,input,select { font:inherit; color:inherit; }
+button { background:#26403700; background:#264037; border:1px solid var(--line); border-radius:8px; padding:7px 13px; cursor:pointer; }
+button:hover { background:#31524a; } button:disabled { opacity:.45; cursor:default; }
+button.main { background:var(--gold); border-color:var(--gold); color:#2b1d00; font-weight:650; } button.main:hover { background:#ffd06d; }
+button.quiet { background:none; border-color:transparent; color:var(--dim); padding:4px 8px; }
+:focus-visible { outline:2px solid var(--gold); outline-offset:2px; }
+input,select { background:#0e1916; border:1px solid var(--line); border-radius:8px; padding:7px 10px; min-width:0; }
+header { display:flex; flex-wrap:wrap; gap:10px 22px; align-items:center; padding:14px 20px; border-bottom:1px solid var(--line); }
+header h1 { font:600 22px/1.2 Georgia,"Times New Roman",serif; }
+.facts { display:flex; flex-wrap:wrap; gap:4px 20px; color:var(--dim); flex:1; } .facts b { color:var(--ink); font-weight:600; }
+#notice { padding:10px 20px; background:#3b2a1a; color:#ffdca3; } #notice:empty { display:none; }
+main { display:grid; grid-template-columns:minmax(340px,1.25fr) minmax(300px,1fr) minmax(270px,.8fr); gap:16px; padding:16px 20px 40px; align-items:start; max-width:1700px; margin:auto; }
+.col { display:grid; gap:16px; min-width:0; }
+section { background:var(--panel); border:1px solid var(--line); border-radius:var(--r); padding:14px; min-width:0; }
+section > .top { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px; }
+.dim { color:var(--dim); } .small { font-size:13px; }
+#mapbox { position:relative; aspect-ratio:1; border-radius:8px; overflow:hidden; background:#0c1613; }
+#mapbox canvas { position:absolute; inset:0; width:100%; height:100%; } #land { image-rendering:pixelated; }
+#mapmsg { position:absolute; inset:0; display:grid; place-items:center; text-align:center; padding:30px; color:var(--dim); }
+.tabs { display:flex; gap:2px; } .tabs button[aria-selected=true] { color:var(--ink); background:#264037; }
+#feed { height:480px; overflow:auto; display:grid; align-content:start; gap:7px; overflow-wrap:anywhere; }
+#feed .who { font-weight:600; } #feed .news { color:var(--gold); } #feed .court { color:#ff9f8a; } #feed .thought { font-style:italic; color:#bcb0e0; } #feed .work,#feed .system,#feed .event { color:var(--dim); font-size:14px; }
+form.row { display:flex; gap:8px; margin-top:10px; } form.row input { flex:1; }
+.person { display:grid; grid-template-columns:12px 1fr auto; gap:0 10px; width:100%; text-align:left; background:none; border:0; border-top:1px solid var(--line); border-radius:0; padding:8px 4px; }
+.person:first-child { border-top:0; } .person i { width:12px; height:12px; border-radius:3px; margin-top:6px; border:1px solid #ffffff55; } .person.off { opacity:.5; }
+.person .doing { grid-column:2/4; color:var(--dim); font-size:13px; }
+.bar { height:8px; background:#0e1916; border-radius:4px; overflow:hidden; margin:7px 0; } .bar span { display:block; height:100%; background:var(--gold); transition:width .6s; }
+.stock { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; text-align:center; margin-top:10px; } .stock b { display:block; font-size:18px; font-variant-numeric:tabular-nums; }
+ul { margin:8px 0 0; padding-left:18px; } li { margin:3px 0; }
+.fates { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+#paper { background:#ece4cf; color:#2b261c; font-family:Georgia,"Times New Roman",serif; border:0; } #paper h2 { font-size:15px; color:#6b5f45; } #paper h3 { font-size:21px; line-height:1.25; margin:4px 0 6px; } #paper button { color:#6b5f45; }
+#console { margin:0; height:220px; overflow:auto; font:12px/1.5 Consolas,monospace; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--dim); }
+details summary { cursor:pointer; font-weight:650; } .wide { grid-column:1/-1; }
+dialog { background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:12px; padding:20px; width:min(500px,92vw); max-height:88vh; } dialog::backdrop { background:#0009; }
+dialog label { display:grid; gap:4px; margin:12px 0; } dialog label.check { display:flex; gap:10px; align-items:start; } .end { display:flex; justify-content:flex-end; gap:8px; margin-top:16px; }
+@media (max-width:1150px) { main { grid-template-columns:1fr 1fr; } main > .col:last-of-type { grid-column:1/-1; grid-template-columns:1fr 1fr; align-items:start; } }
+@media (max-width:760px) { main { grid-template-columns:minmax(0,1fr); padding:12px; } main > .col:last-of-type { grid-template-columns:minmax(0,1fr); } header { padding:12px; } }
+@media (prefers-reduced-motion:reduce) { * { transition:none!important; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>AI Civilization</h1>
+  <div class="facts" id="facts"></div>
+  <button id="settings">Settings</button><button class="main" id="power">Start the town</button>
+</header>
+<div id="notice" role="status"></div>
+<main>
+  <div class="col">
+    <section><div class="top"><h2>The town</h2><span class="dim small" id="mapinfo"></span></div>
+      <div id="mapbox"><canvas id="land" width="192" height="192"></canvas><canvas id="marks"></canvas><div id="mapmsg">Start the town to see it from above.</div></div></section>
+    <section><div class="top"><h2>Friends and rivals</h2><span class="dim small">green: friends, red: rivals</span></div><canvas id="web" style="width:100%;height:300px"></canvas></section>
+  </div>
+  <div class="col">
+    <section><div class="top"><h2>Town life</h2><div class="tabs" role="tablist" id="tabs"><button class="quiet" role="tab" data-f="all" aria-selected="true">All</button><button class="quiet" role="tab" data-f="chat" aria-selected="false">Talk</button><button class="quiet" role="tab" data-f="news" aria-selected="false">News</button></div></div>
+      <div id="feed" tabindex="0" aria-label="Town life feed"></div>
+      <form class="row" id="speak"><select id="to" aria-label="Speak to"><option value="">Everyone</option></select><input id="text" maxlength="200" placeholder="Speak as a voice from above" aria-label="Message"><button>Speak</button></form></section>
+    <section id="paper"><div class="top"><h2 id="pday">The Town Gazette</h2><span><button class="quiet" id="older" aria-label="Older issue">Older</button><button class="quiet" id="newer" aria-label="Newer issue">Newer</button></span></div><h3 id="phead"></h3><p id="pbody"></p></section>
+  </div>
+  <div class="col">
+    <section><div class="top"><h2 id="btitle">Under construction</h2><span id="bpct"></span></div><div class="bar"><span id="bbar" style="width:0"></span></div><p class="dim small" id="bnote"></p><div class="stock" id="stock"></div></section>
+    <section><h2>Citizens</h2><div id="people" style="margin-top:6px"></div></section>
+    <section><h2>Law and order</h2><p id="decree" class="small" style="margin-top:6px"></p><ul id="laws" class="small"></ul><div id="vote" class="small"></div></section>
+    <section><h2>Tempt fate</h2><div class="fates" style="margin-top:10px"><button data-fate="raid">Send raiders</button><button data-fate="festival">Hold a festival</button><button data-fate="storm">Bring a storm</button><button data-fate="clear">Clear the sky</button><button data-do="election">Call an election</button><button data-do="council">Ask for new policy</button></div></section>
+  </div>
+  <section class="wide"><details><summary>Server console</summary><pre id="console"></pre></details></section>
+</main>
+<dialog id="who"></dialog>
+<dialog id="conf"><form method="dialog"><h2>Settings</h2>
+  <label>AI program<select id="c-provider"><option value="ollama">Ollama</option><option value="openai">LM Studio, Jan or similar</option></select></label>
+  <label>Address<input id="c-url"></label>
+  <label>Model<input id="c-model" list="models"><datalist id="models"></datalist><span class="dim small" id="modelhint"></span></label>
+  <label>Citizens speak<select id="c-lang"><option>English</option><option>Québécois French</option></select></label>
+  <label>Election every (days)<input id="c-elect" type="number" min="1" max="30"></label>
+  <label>Server memory (GB)<input id="c-mem" type="number" min="2" max="16"></label>
+  <label class="check"><input type="checkbox" id="c-net"><span>Internet mode<br><span class="dim small">Players must set a password. Turn this on before sharing the server outside your home. Applies on the next start.</span></span></label>
+  <div class="end"><button value="cancel">Cancel</button><button class="main" id="save" value="save">Save</button></div></form></dialog>
+<script>
+const $ = id => document.getElementById(id), el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
+let S = null, feed = [], filter = 'all', papers = [], issue = 0, flash = '';
+const COLORS = {}, PHASE = { java: 'Getting Java ready', ai: 'Waking the AI', server: 'Starting Minecraft', founding: 'Settling the land', running: 'Running', stopping: 'Saving and stopping', stopped: 'Stopped', failed: 'Stopped' };
+async function api(name, body = {}) {
+  try { const r = await fetch('/api/' + name, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }), j = await r.json(); if (!r.ok) throw new Error(j.error); flash = ''; return j; }
+  catch (e) { flash = e.message; notice(); setTimeout(() => { flash = ''; notice(); }, 6000); return null; }
+}
+function notice() {
+  let m = flash || S?.error || '';
+  if (!m && S && !['running', 'stopped', 'failed'].includes(S.phase)) m = PHASE[S.phase] + '...' + (lastNote ? ' ' + lastNote : '');
+  if (!m && S?.phase === 'running' && (S.aiNote || (!S.ai.online && S.ai.failed > 2))) m = 'The AI is not answering, so citizens are living by instinct. ' + (S.aiNote || S.ai.lastError);
+  if ($('notice').textContent !== m) $('notice').textContent = m;
+}
+let lastNote = '';
+function clock(t) { const m = (t / 1000 * 60 + 360) % 1440; return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(Math.floor(m % 60)).padStart(2, '0'); }
+function render() {
+  const on = !['stopped', 'failed'].includes(S.phase), run = S.phase === 'running';
+  $('power').textContent = S.phase === 'stopping' ? 'Stopping...' : on ? 'Stop the town' : 'Start the town'; $('power').disabled = S.phase === 'stopping'; $('power').className = on ? '' : 'main';
+  const f = $('facts'); f.replaceChildren(); const fact = (k, v) => { const s = el('span', '', k + ' '); s.append(el('b', '', v)); f.append(s); };
+  if (run) { fact('Day', `${S.day}, ${clock(S.time)}`); fact('Governor', S.governor); fact('Treasury', S.treasury + ' gold'); fact('Tax', S.tax + '%'); fact('AI', S.ai.online ? `${S.ai.model}, ${(S.ai.avgMs / 1000).toFixed(1)}s` : 'waiting'); if (S.tps && S.tps < 17) fact('Server speed', Math.round(S.tps / 20 * 100) + '%'); } else fact('', PHASE[S.phase]);
+  notice();
+  document.querySelectorAll('[data-fate],[data-do],#speak button').forEach(b => b.disabled = !run);
+  const a = S.projects.find(p => !p.done), fix = S.projects.reduce((n, p) => n + p.repairs, 0);
+  $('btitle').textContent = a ? a.name : 'Nothing under construction'; $('bpct').textContent = a ? a.pct + '%' : ''; $('bbar').style.width = (a ? a.pct : 0) + '%';
+  $('bnote').textContent = [a && S.short && S.stock[S.short] < 1 ? `Waiting for more ${S.short}.` : '', fix ? `${fix} blocks need repair.` : '', `${S.projects.filter(p => p.done).length} buildings finished.`].filter(Boolean).join(' ');
+  $('stock').replaceChildren(...['wood', 'stone', 'ore', 'food'].map(k => { const d = el('div', 'small dim', k); d.prepend(el('b', '', Math.round(S.stock[k]))); return d; }));
+  const P = $('people'), kids = [];
+  for (const c of [...S.players.map(p => ({ ...p, online: true, color: '#fff', doing: p.jailed ? 'in jail' : 'player' })), ...S.citizens]) {
+    COLORS[c.name] = c.color; const b = el('button', 'person' + (c.online ? '' : ' off')); const i = el('i'); i.style.background = c.color; b.append(i, el('span', '', c.name + (c.name === S.governor ? ' (Governor)' : '')), el('span', 'dim small', c.gold + 'g'), el('span', 'doing', c.doing + (c.why ? `: "${c.why}"` : '')));
+    b.dataset.n = c.name; if (c.role) b.onclick = () => person(c.name); kids.push(b);
+  }
+  const had = document.activeElement?.dataset?.n; P.replaceChildren(...kids); if (had) kids.find(k => k.dataset.n === had)?.focus();
+  $('decree').textContent = S.decree ? `"${S.decree}"` : ''; $('laws').replaceChildren(...S.laws.map(l => el('li', '', l.text)));
+  $('vote').replaceChildren(); if (S.trial) $('vote').append(el('p', '', `On trial: ${S.trial.name}, who ${S.trial.what}.`)); if (S.election) $('vote').append(el('p', '', 'Election: ' + Object.keys(S.election.tally).join(', ') + `. Closes in ${Math.max(0, Math.ceil((S.election.ends - Date.now()) / 1000))}s.`));
+  const to = $('to'); if (to.length === 1) for (const c of S.citizens) to.append(new Option(c.name, c.name));
+  marks(); web();
+}
+function line(e) {
+  const d = el('div', e.kind); if (e.who) { const w = el('span', 'who', e.who + (e.kind === 'chat' ? ': ' : ' ')); w.style.color = COLORS[e.who] === '#37474f' ? '#8fa7b3' : COLORS[e.who] === '#6d4c41' ? '#c39a8b' : COLORS[e.who] || ''; d.append(w); }
+  d.append(e.kind === 'thought' ? 'now believes: ' + e.text : e.who && e.kind === 'event' && e.text.startsWith(e.who) ? e.text.slice(e.who.length + 1) : e.text); return d;
+}
+const shows = e => filter === 'all' || (filter === 'chat' ? ['chat', 'thought'].includes(e.kind) : ['news', 'court'].includes(e.kind));
+function drawFeed() { const F = $('feed'); F.replaceChildren(...feed.filter(shows).slice(-150).map(line)); F.scrollTop = F.scrollHeight; }
+function addFeed(e) { feed.push(e); if (feed.length > 400) feed.shift(); if (!shows(e)) return; const F = $('feed'), low = F.scrollHeight - F.scrollTop - F.clientHeight < 60; F.append(line(e)); if (F.childElementCount > 200) F.firstChild.remove(); if (low) F.scrollTop = F.scrollHeight; }
+function paper() { const p = papers[issue]; $('pday').textContent = p ? `The Town Gazette, day ${p.day}` : 'The Town Gazette'; $('phead').textContent = p ? p.headline : 'No news yet'; $('pbody').textContent = p ? p.story : 'The first issue comes out after the first full day in town.'; $('older').disabled = issue <= 0; $('newer').disabled = issue >= papers.length - 1; }
+function person(n) {
+  const c = S.citizens.find(c => c.name === n), d = $('who'); d.replaceChildren();
+  d.append(el('h2', '', `${c.name}, ${c.role}`), el('p', 'dim small', `${c.gold} gold, reputation ${c.rep}/100, ${c.given} units given to the town, ${c.crimes} convictions`));
+  const list = (t, a) => { if (!a.length) return; const h = el('h3', 'small', t); h.style.marginTop = '14px'; const u = el('ul', 'small'); a.forEach(x => u.append(el('li', '', x))); d.append(h, u); };
+  list('Believes', c.beliefs); list('Remembers', c.memories.slice().reverse());
+  const rel = Object.entries(S.rel).filter(([k, v]) => Math.abs(v) >= 5 && k.split('|').includes(n.toLowerCase())).sort((a, b) => b[1] - a[1]).map(([k, v]) => { const o = k.split('|').find(x => x !== n.toLowerCase()), name = [...S.citizens, ...S.players].find(x => x.name.toLowerCase() === o)?.name || o; return `${name}: ${v > 0 ? '+' : ''}${v}`; }); list('Feels about others', rel);
+  const e = el('div', 'end'), b = el('button', '', 'Close'); b.onclick = () => d.close(); e.append(b); d.append(e); d.showModal();
+}
+// ---- map ----
+const land = $('land').getContext('2d'); let mapped = false, strip = 0;
+async function pull() {
+  if (S?.phase === 'running' && !document.hidden) try {
+    const r = await (await fetch('/map?strip=' + strip)).json();
+    if (r) { const b = Uint8Array.from(atob(r.rgb), c => c.charCodeAt(0)), im = land.createImageData(192, 24); for (let i = 0; i < 192 * 24; i++) { const k = b[i * 3] + b[i * 3 + 1] + b[i * 3 + 2]; im.data[i * 4] = b[i * 3]; im.data[i * 4 + 1] = b[i * 3 + 1]; im.data[i * 4 + 2] = b[i * 3 + 2]; im.data[i * 4 + 3] = k ? 255 : 0; } land.putImageData(im, 0, r.strip * 24); strip = (strip + 1) % 8; if (!mapped && strip === 0) { mapped = true; } $('mapmsg').style.display = 'none'; }
+  } catch { /* try again */ }
+  setTimeout(pull, mapped ? 1200 : 150);
+}
+function fit(c) { const r = devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight; if (c.width !== Math.round(w * r) || c.height !== Math.round(h * r)) { c.width = Math.round(w * r); c.height = Math.round(h * r); } const g = c.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, w, h); return [g, w, h]; }
+function marks() {
+  const [g, w] = fit($('marks')); if (!S.center || S.phase !== 'running') return; const k = w / 192, X = x => (x - S.center.x + 96) * k, Z = z => (z - S.center.z + 96) * k;
+  g.font = '600 12px "Segoe UI",system-ui,sans-serif'; g.textAlign = 'center'; const label = (t, x, y, c) => { g.lineWidth = 3; g.strokeStyle = '#0c1613dd'; g.strokeText(t, x, y); g.fillStyle = c; g.fillText(t, x, y); };
+  const a = S.projects.find(p => !p.done); if (a) { g.strokeStyle = '#f0b94a'; g.lineWidth = 2; g.setLineDash([5, 4]); g.strokeRect(X(a.x - 7.5), Z(a.z - 7.5), 15 * k, 15 * k); g.setLineDash([]); label(`${a.name} ${a.pct}%`, X(a.x), Z(a.z - 9), '#ffd98a'); }
+  let out = 0; for (const c of [...S.citizens.filter(c => c.online && c.x != null), ...S.players.map(p => ({ ...p, color: '#ffffff', player: 1 }))]) {
+    let x = X(c.x), y = Z(c.z); if (x < 0 || y < 0 || x > w || y > w) { out++; x = Math.max(7, Math.min(w - 7, x)); y = Math.max(7, Math.min(w - 7, y)); g.globalAlpha = .6; }
+    g.beginPath(); g.arc(x, y, c.player ? 7 : 5.5, 0, 7); g.fillStyle = c.color; g.fill(); g.lineWidth = 2; g.strokeStyle = c.player ? '#f0b94a' : '#fff'; g.stroke(); g.globalAlpha = 1; if (w > 420 || c.player) label(c.name, Math.max(45, Math.min(w - 45, x)), y > 24 ? y - 10 : y + 20, '#fff');
+  }
+  $('mapinfo').textContent = out ? `${out} beyond the map edge` : '';
+}
+function web() {
+  const [g, w, h] = fit($('web')), n = S.citizens.length, P = {}; S.citizens.forEach((c, i) => { const a = i / n * Math.PI * 2 - Math.PI / 2; P[c.name.toLowerCase()] = [w / 2 + Math.cos(a) * (w / 2 - 70), h / 2 + Math.sin(a) * (h / 2 - 30), c]; });
+  for (const [k, v] of Object.entries(S.rel)) { const [a, b] = k.split('|').map(x => P[x]); if (!a || !b || Math.abs(v) < 3) continue; g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.strokeStyle = v > 0 ? '#84c96a' : '#ef7b63'; g.globalAlpha = Math.min(1, .2 + Math.abs(v) / 50); g.lineWidth = 1 + Math.abs(v) / 18; g.stroke(); } g.globalAlpha = 1;
+  g.font = '12px "Segoe UI",system-ui,sans-serif'; g.textAlign = 'center'; for (const [x, y, c] of Object.values(P)) { g.beginPath(); g.arc(x, y, 7, 0, 7); g.fillStyle = c.color; g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.stroke(); g.fillStyle = '#ecf1e6'; g.fillText(c.name, x, y > h / 2 ? y + 21 : y - 12); }
+}
+// ---- controls ----
+$('power').onclick = () => { if (['stopped', 'failed'].includes(S.phase)) api('start'); else api('stop'); };
+document.querySelectorAll('[data-fate]').forEach(b => b.onclick = () => api('fate', { kind: b.dataset.fate })); document.querySelectorAll('[data-do]').forEach(b => b.onclick = () => api(b.dataset.do));
+$('tabs').onclick = e => { const b = e.target.closest('button'); if (!b) return; filter = b.dataset.f; for (const x of $('tabs').children) x.setAttribute('aria-selected', x === b); drawFeed(); };
+$('speak').onsubmit = async e => { e.preventDefault(); if (await api('speak', { text: $('text').value, to: $('to').value })) $('text').value = ''; };
+$('older').onclick = () => { issue--; paper(); }; $('newer').onclick = () => { issue++; paper(); };
+$('settings').onclick = async () => { const c = S.config; $('c-provider').value = c.provider; $('c-url').value = c.aiUrl; $('c-model').value = c.model; $('c-lang').value = c.language; $('c-elect').value = c.electionEveryDays; $('c-mem').value = c.serverMemoryGB; $('c-net').checked = c.internetMode; $('conf').showModal(); const m = await api('models'); $('models').replaceChildren(...(m?.models || []).map(x => new Option(x))); $('modelhint').textContent = m?.models.length ? 'Installed: ' + m.models.join(', ') : 'No AI program is answering at this address yet.'; };
+$('c-provider').onchange = e => { $('c-url').value = e.target.value === 'openai' ? 'http://127.0.0.1:1234' : 'http://127.0.0.1:11434'; };
+$('save').onclick = () => { const c = S.config, n = { provider: $('c-provider').value, aiUrl: $('c-url').value, model: $('c-model').value, language: $('c-lang').value, electionEveryDays: $('c-elect').value, serverMemoryGB: $('c-mem').value, internetMode: $('c-net').checked }; if (n.provider === c.provider && n.model === c.model && n.aiUrl === c.aiUrl) { delete n.provider; delete n.model; delete n.aiUrl; } api('config', n); };
+const es = new EventSource('/events');
+es.addEventListener('hello', e => { const d = JSON.parse(e.data); feed = d.log; papers = d.gazette; issue = papers.length - 1; $('console').textContent = d.console.join('\n'); paper(); setTimeout(drawFeed, 50); });
+es.addEventListener('state', e => { S = JSON.parse(e.data); render(); });
+es.addEventListener('feed', e => addFeed(JSON.parse(e.data)));
+es.addEventListener('gazette', e => { papers = JSON.parse(e.data); issue = papers.length - 1; paper(); });
+es.addEventListener('console', e => { const t = JSON.parse(e.data), C = $('console'); if (t.startsWith('» ')) { lastNote = t.slice(2); notice(); } const low = C.scrollHeight - C.scrollTop - C.clientHeight < 40; C.append((C.textContent ? '\n' : '') + t); if (C.textContent.length > 60000) C.textContent = C.textContent.slice(-30000); if (low) C.scrollTop = C.scrollHeight; });
+es.onerror = () => { flash = 'The launcher window was closed. Open it again to continue.'; notice(); }; es.onopen = () => { flash = ''; notice(); };
+addEventListener('resize', () => S && render()); pull();
+</script>
+</body>
+</html>

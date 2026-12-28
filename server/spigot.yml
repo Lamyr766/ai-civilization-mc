@@ -1,0 +1,3 @@
+# Keeps /login passwords out of the server log.
+commands:
+  log: false

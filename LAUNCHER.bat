@@ -1,18 +1,20 @@
 @echo off
-title AI Governor Launcher
-color 0A
-echo.
-echo  Starting AI Governor Launcher...
-echo.
-
-node --version >nul 2>&1
-if errorlevel 1 (
-    echo  ERROR: Node.js not found!
-    echo  Download from: https://nodejs.org
-    pause & exit /b 1
-)
-
+title AI Civilization
 cd /d "%~dp0"
-echo  Opening launcher in your browser...
-node launcher-server.js
+where node >nul 2>nul
+if errorlevel 1 (
+  echo Node.js is needed. Installing it now...
+  winget install --id OpenJS.NodeJS.LTS -e --accept-source-agreements --accept-package-agreements
+  echo.
+  echo If that worked, close this window and open LAUNCHER.bat again.
+  echo If not, install it from https://nodejs.org
+  pause
+  exit /b 1
+)
+if not exist "node_modules\mineflayer" (
+  echo First run: getting the citizens ready...
+  call npm ci --omit=dev --no-fund --no-audit
+  if errorlevel 1 ( echo Could not download packages. Check your internet connection. & pause & exit /b 1 )
+)
+node app\main.js
 pause

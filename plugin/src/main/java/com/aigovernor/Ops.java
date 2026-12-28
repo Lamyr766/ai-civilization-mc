@@ -1,0 +1,385 @@
+package com.aigovernor;
+
+import com.google.gson.*;
+import org.bukkit.*;
+import org.bukkit.block.Biome;
+import org.bukkit.block.Block;
+import org.bukkit.block.data.BlockData;
+import org.bukkit.entity.*;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.PlayerInventory;
+import org.bukkit.inventory.meta.LeatherArmorMeta;
+import org.bukkit.scoreboard.*;
+import org.bukkit.util.Transformation;
+import org.bukkit.util.Vector;
+
+import java.nio.file.*;
+import java.util.*;
+
+/** Every action the brain can take in the world. There is intentionally no "run any command" operation. */
+@SuppressWarnings("deprecation")
+final class Ops {
+    private final AIGovernor g;
+    final Map<String, List<String>> completions = new HashMap<>();
+    private final Map<UUID, TextDisplay> bubbles = new HashMap<>();
+    private final Map<UUID, Long> bubbleEnd = new HashMap<>();
+    private final Map<String, Integer> colors = new HashMap<>();
+
+    Ops(AIGovernor g) { this.g = g; }
+
+    private World world() { return g.getServer().getWorlds().get(0); }
+    private static String s(JsonObject o, String k) { return o.get(k).getAsString(); }
+    private static int i(JsonObject o, String k) { return o.get(k).getAsInt(); }
+    private Player player(JsonObject o) {
+        Player p = g.getServer().getPlayerExact(s(o, "player"));
+        if (p == null) throw new IllegalStateException("offline");
+        return p;
+    }
+    private static JsonElement ok() { return new JsonPrimitive(true); }
+    /** Text from AI or players: no colour codes, no control characters. */
+    private static String plain(String t) { return t.replaceAll("[§\\p{Cntrl}]", " ").trim(); }
+
+    JsonElement run(String op, JsonObject o) throws Exception {
+        World w = world();
+        switch (op) {
+            case "setup": {
+                g.citizens.clear(); colors.clear();
+                for (JsonElement e : o.getAsJsonArray("citizens")) {
+                    JsonObject c = e.getAsJsonObject();
+                    g.citizens.add(s(c, "name").toLowerCase(Locale.ROOT));
+                    colors.put(s(c, "name").toLowerCase(Locale.ROOT), Integer.parseInt(s(c, "color").substring(1), 16));
+                }
+                Path dir = g.getDataFolder().toPath();
+                Files.write(dir.resolve("citizens.txt"), g.citizens);
+                g.internetMode = o.get("internetMode").getAsBoolean();
+                if (g.internetMode) Files.writeString(dir.resolve("internet-mode"), "on"); else Files.deleteIfExists(dir.resolve("internet-mode"));
+                completions.clear();
+                for (var e : o.getAsJsonObject("completions").entrySet()) {
+                    List<String> l = new ArrayList<>();
+                    e.getValue().getAsJsonArray().forEach(x -> l.add(x.getAsString()));
+                    completions.put(e.getKey(), l);
+                }
+                w.setGameRule(GameRule.PLAYERS_SLEEPING_PERCENTAGE, 1); // citizens don't use beds, one human can skip the night
+                w.setGameRule(GameRule.ANNOUNCE_ADVANCEMENTS, false);
+                return ok();
+            }
+            case "expect": g.tickets.put(s(o, "player").toLowerCase(Locale.ROOT), System.currentTimeMillis() + 30000); return ok();
+            case "findTown": return findTown(w);
+            case "town": {
+                g.townCenter = new Location(w, i(o, "x") + .5, i(o, "y") + 1, i(o, "z") + .5);
+                g.townRadius = i(o, "radius");
+                w.setSpawnLocation(g.townCenter);
+                return ok();
+            }
+            case "prepare": return prepare(w, i(o, "x"), i(o, "z"), i(o, "r"));
+            case "place": return place(w, o);
+            case "structures": {
+                if (o.has("reset")) g.structures.clear();
+                for (JsonElement e : o.getAsJsonArray("blocks")) { JsonArray a = e.getAsJsonArray(); g.structures.add(AIGovernor.key(a.get(0).getAsInt(), a.get(1).getAsInt(), a.get(2).getAsInt())); }
+                return ok();
+            }
+            case "missing": { // indexes of blueprint blocks that are now air
+                JsonArray out = new JsonArray(), in = o.getAsJsonArray("blocks");
+                for (int n = 0; n < in.size(); n++) {
+                    JsonArray a = in.get(n).getAsJsonArray();
+                    if (w.getBlockAt(a.get(0).getAsInt(), a.get(1).getAsInt(), a.get(2).getAsInt()).getType().isAir()) out.add(n);
+                }
+                return out;
+            }
+            case "path": return path(w, i(o, "x1"), i(o, "z1"), i(o, "x2"), i(o, "z2"));
+            case "grow": { // tending: nudge some crops along
+                int grown = 0;
+                for (JsonElement e : o.getAsJsonArray("blocks")) {
+                    JsonArray a = e.getAsJsonArray();
+                    Block b = w.getBlockAt(a.get(0).getAsInt(), a.get(1).getAsInt(), a.get(2).getAsInt());
+                    if (b.getBlockData() instanceof org.bukkit.block.data.Ageable c && b.getType() == Material.WHEAT) {
+                        if (c.getAge() < c.getMaximumAge() && Math.random() < .35) { c.setAge(Math.min(c.getMaximumAge(), c.getAge() + 2)); b.setBlockData(c); w.spawnParticle(Particle.HAPPY_VILLAGER, b.getLocation().add(.5, .5, .5), 3, .3, .3, .3); grown++; }
+                    } else if (b.getType().isAir() && b.getRelative(0, -1, 0).getType() == Material.FARMLAND) b.setType(Material.WHEAT);
+                }
+                return new JsonPrimitive(grown);
+            }
+            case "say": { // a citizen or official speaks
+                String name = plain(s(o, "name")), title = o.has("title") ? plain(s(o, "title")) : "", text = plain(s(o, "text"));
+                String c = o.has("color") ? s(o, "color") : "§f";
+                g.getServer().getOnlinePlayers().forEach(p -> { if (!g.isCitizen(p) && !g.locked(p)) p.sendMessage((title.isEmpty() ? "" : "§8[" + c + title + "§8] ") + "§f" + name + "§7: " + text); });
+                Player sp = g.getServer().getPlayerExact(name);
+                if (sp != null && g.isCitizen(sp)) bubble(sp, text);
+                return ok();
+            }
+            case "announce": { String t = "§6✦ §e" + plain(s(o, "text")); g.getServer().getOnlinePlayers().forEach(p -> { if (!g.isCitizen(p) && !g.locked(p)) p.sendMessage(t); }); return ok(); }
+            case "tell": player(o).sendMessage(s(o, "text").replaceAll("[\\p{Cntrl}&&[^\n]]", "")); return ok();
+            case "title": {
+                String a = plain(s(o, "title")), b = plain(s(o, "sub"));
+                for (Player p : g.getServer().getOnlinePlayers()) if (!o.has("player") || p.getName().equals(s(o, "player"))) p.sendTitle("§6" + a, "§f" + b, 10, 70, 20);
+                return ok();
+            }
+            case "tp": {
+                Player p = player(o);
+                Player target = o.has("to") ? g.getServer().getPlayerExact(s(o, "to")) : null;
+                if (o.has("to") && target == null) throw new IllegalStateException("target offline");
+                p.leaveVehicle();
+                p.teleport(target != null ? target.getLocation() : new Location(w, i(o, "x") + .5, i(o, "y"), i(o, "z") + .5));
+                return ok();
+            }
+            case "jail": {
+                Player p = player(o);
+                Location cell = new Location(w, i(o, "x") + .5, i(o, "y"), i(o, "z") + .5);
+                g.jailed.put(p.getName().toLowerCase(Locale.ROOT), cell);
+                p.leaveVehicle(); p.teleport(cell);
+                return ok();
+            }
+            case "unjail": {
+                g.jailed.remove(s(o, "player").toLowerCase(Locale.ROOT));
+                Player p = g.getServer().getPlayerExact(s(o, "player"));
+                if (p != null && g.townCenter != null) p.teleport(g.townCenter);
+                return ok();
+            }
+            case "give": {
+                Player p = player(o);
+                ItemStack it = new ItemStack(material(s(o, "item")), i(o, "count"));
+                p.getInventory().addItem(it).values().forEach(left -> p.getWorld().dropItem(p.getLocation(), left));
+                return ok();
+            }
+            case "kit": { // make sure a citizen has its tools
+                PlayerInventory inv = player(o).getInventory();
+                for (JsonElement e : o.getAsJsonArray("items")) { Material m = material(e.getAsString()); if (!inv.contains(m)) inv.addItem(new ItemStack(m)); }
+                return ok();
+            }
+            case "take": { // all or nothing
+                PlayerInventory inv = player(o).getInventory();
+                Material m = material(s(o, "item")); int n = i(o, "count");
+                int have = 0;
+                for (ItemStack it : inv.getStorageContents()) if (it != null && it.getType() == m) have += it.getAmount();
+                if (have >= n) inv.removeItem(new ItemStack(m, n));
+                JsonObject r = new JsonObject(); r.addProperty("ok", have >= n); r.addProperty("have", have);
+                return r;
+            }
+            case "drain": { // hand over every listed material
+                Player p = player(o); PlayerInventory inv = p.getInventory();
+                Set<String> want = new HashSet<>(); o.getAsJsonArray("items").forEach(e -> want.add(e.getAsString()));
+                JsonObject r = new JsonObject();
+                boolean hand = o.has("hand");
+                ItemStack[] slots = hand ? new ItemStack[]{inv.getItemInMainHand()} : inv.getStorageContents();
+                for (int n = 0; n < slots.length; n++) {
+                    ItemStack it = slots[n];
+                    if (it == null || !want.contains(it.getType().getKey().getKey())) continue;
+                    String k = it.getType().getKey().getKey();
+                    r.addProperty(k, (r.has(k) ? r.get(k).getAsInt() : 0) + it.getAmount());
+                    slots[n] = null;
+                }
+                if (hand) inv.setItemInMainHand(slots[0]); else inv.setStorageContents(slots);
+                return r;
+            }
+            case "heal": { Player p = player(o); p.setFoodLevel(20); p.setSaturation(8); p.setHealth(p.getMaxHealth()); return ok(); }
+            case "map": return map(w, i(o, "x"), i(o, "z"), i(o, "w"), i(o, "h"));
+            case "status": {
+                JsonObject r = new JsonObject();
+                r.addProperty("time", w.getTime()); r.addProperty("full", w.getFullTime()); r.addProperty("storm", w.hasStorm());
+                r.addProperty("tps", Math.min(20, g.getServer().getTPS()[0]));
+                JsonArray ps = new JsonArray();
+                for (Player p : g.getServer().getOnlinePlayers()) {
+                    if (g.isCitizen(p) || g.locked(p) || !p.getWorld().equals(w)) continue;
+                    JsonObject x = new JsonObject(); x.addProperty("name", p.getName());
+                    x.addProperty("x", p.getLocation().getBlockX()); x.addProperty("y", p.getLocation().getBlockY()); x.addProperty("z", p.getLocation().getBlockZ());
+                    ps.add(x);
+                }
+                r.add("players", ps);
+                return r;
+            }
+            case "sidebar": sidebar(player(o), s(o, "title"), o.getAsJsonArray("lines")); return ok();
+            case "event": return worldEvent(w, s(o, "kind"));
+            default: throw new IllegalArgumentException("unknown op " + op);
+        }
+    }
+
+    private static Material material(String n) { Material m = Material.matchMaterial(n); if (m == null || !m.isItem()) throw new IllegalArgumentException("no such item " + n); return m; }
+
+    // ---- choosing and shaping land ----
+    private JsonElement findTown(World w) {
+        Location from = w.getSpawnLocation();
+        Biome[] flat = {Biome.PLAINS, Biome.SUNFLOWER_PLAINS, Biome.MEADOW, Biome.SAVANNA};
+        Location best = from; double bestScore = -1;
+        for (int[] d : new int[][]{{0, 0}, {500, 0}, {-500, 0}, {0, 500}, {0, -500}}) {
+            var hit = w.locateNearestBiome(from.clone().add(d[0], 0, d[1]), 1200, 32, 64, flat);
+            if (hit == null) continue;
+            Location l = hit.getLocation();
+            // Biome lookups come from noise, so scoring candidates doesn't generate any chunks.
+            for (int ox = -96; ox <= 96; ox += 48) for (int oz = -96; oz <= 96; oz += 48) {
+                int open = 0, trees = 0, bad = 0;
+                for (int x = -112; x <= 112; x += 16) for (int z = -112; z <= 112; z += 16) {
+                    String b = w.vanillaBiomeProvider().getBiome(w, l.getBlockX() + ox + x, 70, l.getBlockZ() + oz + z).getKey().getKey();
+                    boolean near = Math.abs(x) <= 56 && Math.abs(z) <= 56;
+                    if (b.contains("river") || b.contains("ocean") || b.contains("swamp") || b.contains("peak") || b.contains("windswept")) bad += near ? 3 : 1;
+                    else if (near && (b.contains("plains") || b.contains("meadow") || b.contains("savanna"))) open++;
+                    else if (!near && (b.contains("forest") || b.contains("taiga"))) trees++;
+                }
+                double score = open * 2 + Math.min(trees, 40) * 1.5 - bad * 2;
+                if (score > bestScore) { bestScore = score; best = new Location(w, l.getBlockX() + ox, 0, l.getBlockZ() + oz); }
+            }
+        }
+        JsonObject r = new JsonObject();
+        r.addProperty("x", best.getBlockX()); r.addProperty("z", best.getBlockZ()); r.addProperty("score", bestScore);
+        return r;
+    }
+
+    private static int ground(World w, int x, int z) {
+        int y = w.getHighestBlockYAt(x, z, HeightMap.MOTION_BLOCKING_NO_LEAVES);
+        while (y > w.getMinHeight() + 1) {
+            Block b = w.getBlockAt(x, y, z);
+            if (Tag.LOGS.isTagged(b.getType()) || Tag.LEAVES.isTagged(b.getType()) || (!b.getType().isSolid() && !b.isLiquid())) y--; else break;
+        }
+        return y;
+    }
+
+    private JsonElement prepare(World w, int cx, int cz, int r) {
+        List<Integer> hs = new ArrayList<>();
+        for (int x = -r; x <= r; x++) for (int z = -r; z <= r; z++) hs.add(ground(w, cx + x, cz + z));
+        Collections.sort(hs);
+        int y = hs.get(hs.size() / 2);
+        for (int x = -r; x <= r; x++) for (int z = -r; z <= r; z++) {
+            for (int h = 24; h >= 1; h--) { Block b = w.getBlockAt(cx + x, y + h, cz + z); if (!b.getType().isAir()) b.setType(Material.AIR, false); }
+            w.getBlockAt(cx + x, y, cz + z).setType(Material.GRASS_BLOCK, false);
+            for (int d = 1; d <= 16; d++) { Block b = w.getBlockAt(cx + x, y - d, cz + z); if (b.getType().isSolid()) break; b.setType(Material.DIRT, false); }
+        }
+        return new JsonPrimitive(y);
+    }
+
+    private JsonElement path(World w, int x1, int z1, int x2, int z2) {
+        int n = Math.max(Math.abs(x2 - x1), Math.abs(z2 - z1));
+        for (int s = 0; s <= n; s++) for (int side = -1; side <= 1; side++) {
+            int x = x1 + Math.round((x2 - x1) * (float) s / Math.max(1, n)), z = z1 + Math.round((z2 - z1) * (float) s / Math.max(1, n));
+            if (Math.abs(x2 - x1) > Math.abs(z2 - z1)) z += side; else x += side;
+            int y = ground(w, x, z);
+            Block b = w.getBlockAt(x, y, z);
+            if (g.structures.contains(AIGovernor.key(x, y, z))) continue;
+            if (b.getType() == Material.GRASS_BLOCK || b.getType() == Material.DIRT) {
+                Block up = b.getRelative(0, 1, 0);
+                if (!up.getType().isAir() && !up.getType().isSolid()) up.setType(Material.AIR, false);
+                if (up.getType().isAir()) b.setType(Material.DIRT_PATH, false);
+            } else if (b.getType() == Material.WATER) b.setType(Material.OAK_PLANKS, false);
+        }
+        return ok();
+    }
+
+    private JsonElement place(World w, JsonObject o) {
+        Player by = o.has("by") ? g.getServer().getPlayerExact(s(o, "by")) : null;
+        for (JsonElement e : o.getAsJsonArray("blocks")) {
+            JsonArray a = e.getAsJsonArray();
+            int x = a.get(0).getAsInt(), y = a.get(1).getAsInt(), z = a.get(2).getAsInt();
+            BlockData d = Bukkit.createBlockData("minecraft:" + a.get(3).getAsString());
+            Block b = w.getBlockAt(x, y, z);
+            b.setBlockData(d, false);
+            g.structures.add(AIGovernor.key(x, y, z));
+            if (by != null) {
+                Location c = b.getLocation().add(.5, .5, .5);
+                w.playSound(c, d.getSoundGroup().getPlaceSound(), .6f, 1f);
+                w.spawnParticle(Particle.BLOCK, c, 6, .3, .3, .3, d);
+                // never wall a builder or a visitor into the masonry
+                if (d.getMaterial().isSolid()) for (Entity en : w.getNearbyEntities(c, .6, 1.2, .6)) if (en instanceof Player p && p.getLocation().getBlock().equals(b)) p.teleport(p.getLocation().add(0, 1, 0));
+            }
+        }
+        if (by != null) by.swingMainHand();
+        return ok();
+    }
+
+    // ---- looks ----
+    void dress(Player p) {
+        Integer c = colors.get(p.getName().toLowerCase(Locale.ROOT));
+        if (c == null) return;
+        Material[] ms = {Material.LEATHER_BOOTS, Material.LEATHER_LEGGINGS, Material.LEATHER_CHESTPLATE, Material.LEATHER_HELMET};
+        ItemStack[] armor = new ItemStack[4];
+        for (int n = 0; n < 4; n++) {
+            armor[n] = new ItemStack(ms[n]);
+            LeatherArmorMeta m = (LeatherArmorMeta) armor[n].getItemMeta();
+            m.setColor(Color.fromRGB(c)); m.setUnbreakable(true);
+            armor[n].setItemMeta(m);
+        }
+        p.getInventory().setArmorContents(armor);
+    }
+
+    private void bubble(Player p, String text) {
+        TextDisplay old = bubbles.remove(p.getUniqueId());
+        if (old != null) old.remove();
+        TextDisplay t = p.getWorld().spawn(p.getEyeLocation(), TextDisplay.class, d -> {
+            d.setText(text); d.setLineWidth(170); d.setBillboard(Display.Billboard.CENTER); d.setPersistent(false);
+            d.setBackgroundColor(Color.fromARGB(170, 15, 25, 20));
+            Transformation tr = d.getTransformation(); tr.getTranslation().set(0, .55f, 0); tr.getScale().set(.8f); d.setTransformation(tr);
+        });
+        p.addPassenger(t);
+        bubbles.put(p.getUniqueId(), t);
+        bubbleEnd.put(p.getUniqueId(), System.currentTimeMillis() + 3500 + text.length() * 45L);
+    }
+
+    void tick() {
+        long now = System.currentTimeMillis();
+        bubbles.entrySet().removeIf(e -> { if (bubbleEnd.getOrDefault(e.getKey(), 0L) > now && e.getValue().isValid()) return false; e.getValue().remove(); return true; });
+        for (Player p : g.getServer().getOnlinePlayers()) {
+            Location cell = g.jailed.get(p.getName().toLowerCase(Locale.ROOT));
+            if (cell != null && !p.isDead() && (!p.getWorld().equals(cell.getWorld()) || p.getLocation().distanceSquared(cell) > 9)) p.teleport(cell);
+        }
+    }
+    void cleanup() { bubbles.values().forEach(Entity::remove); }
+
+    private void sidebar(Player p, String title, JsonArray lines) {
+        Scoreboard b = p.getScoreboard();
+        if (b.getObjective("aiciv") == null) { b = Bukkit.getScoreboardManager().getNewScoreboard(); p.setScoreboard(b); }
+        Objective o = b.getObjective("aiciv");
+        if (o == null) { o = b.registerNewObjective("aiciv", Criteria.DUMMY, title); o.setDisplaySlot(DisplaySlot.SIDEBAR); }
+        o.setDisplayName(title);
+        for (int n = 0; n < 12; n++) {
+            String entry = "§" + Integer.toHexString(n) + "§r";
+            if (n >= lines.size()) { b.resetScores(entry); continue; }
+            Team t = b.getTeam("l" + n);
+            if (t == null) { t = b.registerNewTeam("l" + n); t.addEntry(entry); }
+            t.setPrefix(lines.get(n).getAsString());
+            o.getScore(entry).setScore(lines.size() - n);
+        }
+    }
+
+    // ---- live map for the dashboard: one RGB triple per block, base64 ----
+    private JsonElement map(World w, int x0, int z0, int ww, int hh) {
+        byte[] out = new byte[ww * hh * 3];
+        for (int x = 0; x < ww; x++) {
+            int prev = Integer.MIN_VALUE;
+            for (int z = 0; z < hh; z++) {
+                int bx = x0 + x, bz = z0 + z;
+                if (!w.isChunkLoaded(bx >> 4, bz >> 4)) { prev = Integer.MIN_VALUE; continue; }
+                int y = w.getHighestBlockYAt(bx, bz, HeightMap.WORLD_SURFACE);
+                Color c = w.getBlockAt(bx, y, bz).getBlockData().getMapColor();
+                double k = prev == Integer.MIN_VALUE || y == prev ? .88 : y > prev ? 1 : .74;
+                prev = y;
+                int at = (z * ww + x) * 3;
+                out[at] = (byte) (c.getRed() * k); out[at + 1] = (byte) (c.getGreen() * k); out[at + 2] = (byte) (c.getBlue() * k);
+            }
+        }
+        return new JsonPrimitive(Base64.getEncoder().encodeToString(out));
+    }
+
+    private JsonElement worldEvent(World w, String kind) {
+        if (g.townCenter == null) throw new IllegalStateException("no town yet");
+        Random r = new Random();
+        switch (kind) {
+            case "raid":
+                for (int n = 0; n < 8; n++) {
+                    double a = r.nextDouble() * Math.PI * 2; int x = g.townCenter.getBlockX() + (int) (Math.cos(a) * 34), z = g.townCenter.getBlockZ() + (int) (Math.sin(a) * 34);
+                    Zombie m = w.spawn(new Location(w, x + .5, ground(w, x, z) + 1, z + .5), Zombie.class);
+                    m.setShouldBurnInDay(false); m.setPersistent(false); m.setCustomName("§cRaider"); m.setCanPickupItems(false);
+                }
+                w.playSound(g.townCenter, Sound.EVENT_RAID_HORN, 60f, 1f);
+                return ok();
+            case "storm": w.setStorm(true); w.setThundering(true); w.setWeatherDuration(3600); w.setThunderDuration(3600); return ok();
+            case "clear": w.setStorm(false); w.setThundering(false); return ok();
+            case "festival":
+                for (int n = 0; n < 10; n++) {
+                    Location l = g.townCenter.clone().add(new Vector(r.nextInt(21) - 10, 2, r.nextInt(21) - 10));
+                    g.getServer().getScheduler().runTaskLater(g, () -> w.spawn(l, Firework.class, f -> {
+                        var m = f.getFireworkMeta(); m.setPower(1);
+                        m.addEffect(FireworkEffect.builder().withColor(Color.fromRGB(r.nextInt(0xFFFFFF)), Color.ORANGE).withFade(Color.WHITE).with(FireworkEffect.Type.values()[r.nextInt(5)]).trail(true).build());
+                        f.setFireworkMeta(m);
+                    }), n * 14L);
+                }
+                return ok();
+            default: throw new IllegalArgumentException("unknown event");
+        }
+    }
+}

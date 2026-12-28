@@ -1,0 +1,29 @@
+name: AIGovernor
+version: 3.0.0
+main: com.aigovernor.AIGovernor
+api-version: '1.21'
+description: The in-game hands and eyes of the AI Civilization brain
+commands:
+  petition: {description: Speak to the Governor, usage: "/petition <message>", aliases: [gov]}
+  laws: {description: Read the current laws}
+  town: {description: Town status}
+  citizens: {description: See what every citizen is doing}
+  visit: {description: Teleport to a citizen, usage: "/visit <citizen>"}
+  home: {description: Return to the town plaza}
+  me: {description: Your gold and reputation, aliases: [rep, gold]}
+  pay: {description: Give gold to someone, usage: "/pay <name> <amount>"}
+  jobs: {description: Open job contracts}
+  deliver: {description: Hand in items for a job, usage: "/deliver <job number>"}
+  donate: {description: Donate what you are holding to the town}
+  shop: {description: What the merchant sells}
+  buy: {description: Buy from the merchant, usage: "/buy <item>"}
+  run: {description: Run for Governor}
+  vote: {description: Vote in the election, usage: "/vote <candidate>"}
+  plead: {description: Defend yourself in court, usage: "/plead <your defence>"}
+  enact: {description: Governor only - pass a law, usage: "/enact <law>"}
+  repeal: {description: Governor only - remove a law, usage: "/repeal <law>"}
+  tax: {description: Governor only - set the tax rate, usage: "/tax <0-30>"}
+  project: {description: Governor only - choose the next building, usage: "/project <type>"}
+  pardon: {description: Governor only - free a prisoner, usage: "/pardon <name>"}
+  register: {description: Create your password, usage: "/register <password>"}
+  login: {description: Log in, usage: "/login <password>"}

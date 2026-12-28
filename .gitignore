@@ -1,27 +1,16 @@
-# Node
-bots/node_modules/
-
-# Minecraft server runtime (generated on first run - don't commit)
-server/world/
-server/world_nether/
-server/world_the_end/
-server/logs/
-server/cache/
-server/libraries/
-server/versions/
-server/crash-reports/
-server/plugins/bStats/
-server/plugins/AIGovernor/data/
-server/banned-ips.json
-server/banned-players.json
-server/ops.json
-server/whitelist.json
-server/usercache.json
-server/session.lock
-server/.console_history
-
-# OS
+node_modules/
+data/
+runtime/
+plugin/build/
+server/*
+!server/paper.jar
+!server/eula.txt
+!server/server.properties
+!server/bukkit.yml
+!server/spigot.yml
+!server/plugins/
+server/plugins/*
+!server/plugins/AIGovernor.jar
 .DS_Store
 Thumbs.db
-desktop.ini
 *.log
