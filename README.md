@@ -1,214 +1,74 @@
-# ⚡ AI Governor Minecraft Server
+# AI Civilization
 
-> A fully autonomous AI-operated Minecraft 1.21.1 server — a social experiment where a local AI has complete control, and 10 AI citizens play freely alongside you. **100% free. No API keys. No cloud services. Runs entirely on your PC.**
+Ten AI citizens build and run their own town inside Minecraft, and you can live in it. Everything runs on your own PC with a local AI: no accounts, keys or fees.
 
-![Minecraft](https://img.shields.io/badge/Minecraft-1.21.1-green?style=flat-square)
-![Paper](https://img.shields.io/badge/Server-Paper%201.21.1-brightgreen?style=flat-square)
-![Ollama](https://img.shields.io/badge/AI-Ollama%20Local-blue?style=flat-square)
-![Free](https://img.shields.io/badge/Cost-100%25%20Free-gold?style=flat-square)
-![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)
+![The live dashboard](docs/dashboard.png)
 
----
+## Start
 
-## 🧪 What Is This?
+1. Double-click **LAUNCHER.bat** (Linux or Mac: `./launcher.sh`).
+2. Press **Start the town** in the page that opens. The first start downloads Java, Ollama and the AI model if they're missing.
+3. In Minecraft **1.21.1**, join `localhost`.
 
-A Minecraft server where an AI (the **Governor**) rules autonomously over everything, and **10 AI citizens** play the game freely alongside real players.
+Keep the launcher window open. Ctrl+C saves and stops everything.
 
-### The AI Governor
-- 📜 Creates and enforces laws in real time
-- ⚖️ Judges everything players do (mining, PvP, chat, deaths)
-- 💎 Rewards good citizens with diamonds
-- ⚡ Reacts to server-wide random events
-- 🏛️ Issues decrees broadcast to all players
+## What happens
 
-### The 10 AI Citizens
+- **They work for real.** Citizens cut trees, dig stone, farm and hunt. What they bring back fills the town's stores, and buildings go up block by block from those stores: 20 in all, including a home for each citizen.
+- **They remember.** Each one has memories, friends, rivals and beliefs that shape what they say and do.
+- **There's a government.** The Governor sets taxes, passes laws and picks the next building. Elections come every 3 days, and you can run.
+- **There's a court.** Break a law and you're charged, get 25 seconds to defend yourself in chat, and the judge decides: warning, fine or jail. Nobody is ever banned.
+- **There's a newspaper.** The Gazette writes up each day.
+- **It survives without the AI.** If the AI stops, citizens carry on by instinct until it's back.
 
-| Bot | Personality | Goal |
-|-----|------------|------|
-| **PixelPete** | Enthusiastic builder | Build impressive structures |
-| **CaveExplorer** | Brave spelunker | Find diamonds underground |
-| **WoodlandWitch** | Mysterious hermit | Build a hidden forest cottage |
-| **TradeKing99** | Shrewd merchant | Monopolize all resources |
-| **RedstoneRita** | Tech-obsessed engineer | Build automated farms |
-| **GrumpyGravel** | Veteran grouch | Survive and complain |
-| **LuckyLlama** | Cheerful explorer | Explore and make friends |
-| **ShadowNinja** | Silent collector | Gather resources unnoticed |
-| **FarmerFinn** | Patient farmer | Feed the entire server |
-| **WarriorWendy** | Fierce fighter | Defeat every mob |
+## In the game
 
----
+Talk in chat. Use a citizen's name or nickname ("hey Pete"), or just stand near one. You can ask them to follow you, come over, or help with a job.
 
-## 🚀 Quick Start
+| | |
+|---|---|
+| `/town` `/citizens` `/laws` `/me` | See how things are |
+| `/visit <name>` `/home` | Get around |
+| `/jobs` `/deliver <number>` | Earn gold and friends |
+| `/donate` | Give what you're holding to the town |
+| `/shop` `/buy <item>` `/pay <name> <amount>` | Spend gold |
+| `/petition <message>` | Speak to the Governor |
+| `/run` `/vote <name>` | Elections |
+| `/plead <words>` | Defend yourself in court |
+| `/enact` `/repeal` `/tax` `/project` `/pardon` | When you're Governor |
 
-### Requirements
-| Tool | Purpose | Download |
-|------|---------|----------|
-| **Java 21+** | Runs the Minecraft server | [adoptium.net](https://adoptium.net) |
-| **Node.js LTS** | Runs the AI bots | [nodejs.org](https://nodejs.org) |
-| **Ollama** | Local AI (installed by SETUP.bat) | [ollama.com](https://ollama.com) |
-| **TLauncher** | Play Minecraft | [tlauncher.org](https://tlauncher.org) |
+The dashboard can send raiders, storms and festivals, call elections, and let you speak as a voice from above.
 
-### Install
+## Pick a better brain
 
-1. **Download** the latest release ZIP from the [Releases page](../../releases)
-2. **Extract** it anywhere on your PC
-3. **Run `SETUP.bat`** — installs Ollama and downloads the AI model (one time, ~2GB)
+The default `llama3.2` is small and quick. A bigger model talks much better. In Settings, type a model name and the launcher downloads it. With 8 GB of video memory, `llama3.1:8b` is a good fit.
 
-### Play
+LM Studio, Jan and similar programs work too: start their local server and choose them in Settings.
 
-```
-1. Double-click START-SERVER.bat   ← wait for "Done!"
-2. Open TLauncher → Release 1.21.11 → Multiplayer → localhost → Join
-3. Double-click START-BOTS.bat     ← 10 AI bots join automatically
-```
+## Playing with friends
 
-That's it. No API keys, no accounts, no cloud services.
+On the same Wi-Fi they join your PC's IP address. **Before sharing the server over the internet, turn on Internet mode in Settings** and restart the town. The server runs without Minecraft's own login check (the bots need that), so without Internet mode anyone could join under a friend's name.
 
----
+Citizens' names are always protected, and nobody, citizens included, has operator rights. To make yourself an operator, type `op YourName` in the launcher window. Only do that at home or with Internet mode on.
 
-## 🤖 How the AI Works
+## If something's wrong
 
-Everything runs **locally on your PC** using [Ollama](https://ollama.com):
+| | |
+|---|---|
+| "Outdated server" or can't join | Use exactly Minecraft 1.21.1 |
+| Port 25565 is in use | Close any other Minecraft server |
+| Citizens "living by instinct" | The AI isn't answering. Check Settings |
+| Start over | Stop the town, delete the `data` folder and `server/world*` |
 
-```
-Your PC
-├── Minecraft Server (Paper 1.21.1)
-│   └── AIGovernor Plugin → calls Ollama → responds in chat
-└── Ollama (AI engine)
-    └── llama3.2 model (runs entirely offline)
-        ↑ used by both plugin and bots
-```
+## For tinkering
 
-The AI Governor plugin reacts to:
-- Players joining/leaving
-- Chat messages (30% random chance)
-- Mining diamonds, gold, emeralds, ancient debris
-- PvP attacks between players
-- Player deaths
-- TNT or beacon placement
-- Direct `/petition` requests
+| | |
+|---|---|
+| `app/people.js` | Who the citizens are |
+| `app/blueprints.js` | The buildings |
+| `app/town.js` | Money, laws, memory |
+| `app/society.js` | Talk, court, elections, commands |
+| `app/citizen.js` | What the bots can do |
+| `plugin/` | The Minecraft side. Rebuild with `npm run build-plugin` (needs a Java 21 JDK) |
 
-Each of the 10 AI bots thinks every ~25 seconds and chooses an action: mine, build, walk, fight, follow, chat, or explore.
-
----
-
-## 🎮 In-Game Commands
-
-| Command | Description |
-|---------|-------------|
-| `/petition <message>` | Talk directly to the AI Governor |
-| `/laws` | View all current server laws |
-| `/governor stats` | View server stats (op only) |
-| `/governor reload` | Reload config (op only) |
-
----
-
-## ⚙️ Configuration
-
-### Change the AI Model
-
-Edit `server/plugins/AIGovernor/config.yml`:
-```yaml
-ollama-model: "llama3.2"   # Options: llama3.1, mistral, gemma2, phi3
-ollama-host: "http://localhost:11434"
-```
-
-Edit `bots/bots.js` (line 18):
-```js
-const OLLAMA_MODEL = 'llama3.2';
-```
-
-Then pull your chosen model:
-```bash
-ollama pull mistral
-```
-
-### Recommended Models
-
-| Model | RAM Needed | Speed | Quality |
-|-------|-----------|-------|---------|
-| `llama3.2` | 4GB | ⚡⚡⚡ Fast | ⭐⭐⭐ Good |
-| `llama3.1` | 8GB | ⚡⚡ Medium | ⭐⭐⭐⭐ Great |
-| `mistral` | 4GB | ⚡⚡⚡ Fast | ⭐⭐⭐ Good |
-| `gemma2` | 6GB | ⚡⚡ Medium | ⭐⭐⭐⭐ Great |
-
----
-
-## 🌐 Play With Friends
-
-**Same WiFi:**
-```
-Open Command Prompt → type: ipconfig
-Find "IPv4 Address" (e.g. 192.168.1.5)
-Friends connect to: 192.168.1.5:25565
-```
-
-**Over the Internet (free, no port forwarding):**  
-Use [playit.gg](https://playit.gg) — run their agent and share your tunnel address.
-
----
-
-## 📁 Project Structure
-
-```
-AI-Governor-MC/
-├── SETUP.bat               ← Run first (installs Ollama + model)
-├── START-SERVER.bat        ← Starts Minecraft + Ollama
-├── START-BOTS.bat          ← Starts 10 AI bots
-│
-├── server/
-│   ├── paper.jar           ← Paper 1.21.1 (pre-included)
-│   ├── eula.txt            ← Pre-accepted
-│   ├── server.properties   ← online-mode=false (TLauncher compatible)
-│   └── plugins/
-│       ├── AIGovernor-2.0.0.jar    ← Pre-compiled plugin
-│       └── AIGovernor/
-│           └── config.yml          ← AI model settings
-│
-└── bots/
-    ├── bots.js             ← 10 AI bot personalities
-    └── package.json        ← Node.js deps (auto-installed by SETUP.bat)
-```
-
----
-
-## 🛠️ Troubleshooting
-
-**TLauncher can't connect**
-- Wait for `Done!` in the server window
-- Use exactly version `Release 1.21.11`
-- Address: `localhost`
-
-**AI not responding / bots standing still**
-- Make sure Ollama is running (`ollama serve` in CMD)
-- Check model is pulled: `ollama list`
-- First response takes 10-30s while model loads into memory
-
-**Bots crashing / reconnecting**
-- Start bots **after** server shows `Done!`
-- Check Node.js is installed: `node --version` in CMD
-
-**Out of memory / slow AI**
-- Switch to a smaller model: change `llama3.2` to `phi3` (2GB RAM)
-- Give the server less RAM: change `-Xmx2G` to `-Xmx1G` in `START-SERVER.bat`
-
----
-
-## 🤝 Contributing
-
-Pull requests welcome! Ideas:
-- More bot personalities
-- Governor memory between sessions  
-- Economy system with currency
-- Bot alliances and factions
-- Web dashboard to watch the experiment
-
----
-
-## 📄 License
-
-MIT — free to use, modify, and share.
-
----
-
-*Built with [Claude](https://claude.ai) · AI powered by [Ollama](https://ollama.com) · Server by [PaperMC](https://papermc.io) · Bots by [Mineflayer](https://github.com/PrismarineJS/mineflayer)*
+`npm test` runs the rule tests. Pushing a tag such as `v3.0.0` builds a release zip.

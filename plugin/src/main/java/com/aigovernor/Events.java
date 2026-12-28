@@ -61,7 +61,7 @@ final class Events implements Listener {
     @EventHandler public void join(PlayerJoinEvent e) {
         Player p = e.getPlayer();
         if (g.isCitizen(p)) { e.setJoinMessage(null); g.ops.dress(p); return; }
-        if (!p.hasPlayedBefore() && g.townCenter != null) p.teleport(g.townCenter);
+        if (!p.hasPlayedBefore() && g.townSpawn != null) p.teleport(g.townSpawn);
         if (g.locked(p)) p.sendMessage(g.accounts.exists(p.getName()) ? "§eWelcome back. Use /login <password>" : "§ePick a password: /register <password>");
         else sendJoin(g, p);
     }
@@ -92,7 +92,7 @@ final class Events implements Listener {
     @EventHandler public void respawn(PlayerRespawnEvent e) {
         Location cell = g.jailed.get(e.getPlayer().getName().toLowerCase(Locale.ROOT));
         if (cell != null) e.setRespawnLocation(cell);
-        else if (g.townCenter != null && (g.isCitizen(e.getPlayer()) || !e.isBedSpawn())) e.setRespawnLocation(g.townCenter);
+        else if (g.townSpawn != null && (g.isCitizen(e.getPlayer()) || !e.isBedSpawn())) e.setRespawnLocation(g.townSpawn);
     }
 
     // ---- what the town notices ----

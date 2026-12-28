@@ -93,6 +93,7 @@ const server = http.createServer(async (req, res) => {
   try {
     if (req.method === 'GET') {
       if (url.pathname === '/') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'" }); return res.end(fs.readFileSync(path.join(__dirname, 'dashboard.html'))); }
+      if (url.pathname === '/favicon.ico') { res.writeHead(204); return res.end(); }
       if (url.pathname === '/events') { res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' }); res.write(`event: hello\ndata: ${JSON.stringify({ log: town.state.log.slice(-200), console: consoleLog.slice(-200), gazette: town.state.gazette, allLaws: LAWS })}\n\nevent: state\ndata: ${JSON.stringify(snapshot())}\n\n`); clients.add(res); req.on('close', () => clients.delete(res)); return; }
       if (url.pathname === '/map') { if (!town.ready) return json(res, 200, null); const c = town.state.center, z = Math.max(0, Math.min(7, Number(url.searchParams.get('strip')) | 0)); return json(res, 200, { strip: z, rgb: await bridge.op('map', { x: c.x - 96, z: c.z - 96 + z * 24, w: 192, h: 24 }) }); }
       if (url.pathname === '/gazette') return json(res, 200, town.state.gazette);

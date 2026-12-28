@@ -4,7 +4,7 @@
   "private": true,
   "description": "An autonomous AI town inside Minecraft",
   "main": "app/main.js",
-  "scripts": { "start": "node app/main.js", "test": "node --test test/", "build-plugin": "node build-plugin.js" },
+  "scripts": { "start": "node app/main.js", "test": "node --test", "build-plugin": "node build-plugin.js" },
   "engines": { "node": ">=22" },
   "dependencies": { "mineflayer": "4.39.1", "mineflayer-pathfinder": "2.4.5" }
 }

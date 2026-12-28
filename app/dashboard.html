@@ -134,7 +134,7 @@ function addFeed(e) { feed.push(e); if (feed.length > 400) feed.shift(); if (!sh
 function paper() { const p = papers[issue]; $('pday').textContent = p ? `The Town Gazette, day ${p.day}` : 'The Town Gazette'; $('phead').textContent = p ? p.headline : 'No news yet'; $('pbody').textContent = p ? p.story : 'The first issue comes out after the first full day in town.'; $('older').disabled = issue <= 0; $('newer').disabled = issue >= papers.length - 1; }
 function person(n) {
   const c = S.citizens.find(c => c.name === n), d = $('who'); d.replaceChildren();
-  d.append(el('h2', '', `${c.name}, ${c.role}`), el('p', 'dim small', `${c.gold} gold, reputation ${c.rep}/100, ${c.given} units given to the town, ${c.crimes} convictions`));
+  d.append(el('h2', '', `${c.name}, ${c.role}`), el('p', 'dim small', `${c.gold} gold, reputation ${c.rep}/100, ${c.given} units given to the town, ${c.crimes} conviction${c.crimes === 1 ? '' : 's'}`));
   const list = (t, a) => { if (!a.length) return; const h = el('h3', 'small', t); h.style.marginTop = '14px'; const u = el('ul', 'small'); a.forEach(x => u.append(el('li', '', x))); d.append(h, u); };
   list('Believes', c.beliefs); list('Remembers', c.memories.slice().reverse());
   const rel = Object.entries(S.rel).filter(([k, v]) => Math.abs(v) >= 5 && k.split('|').includes(n.toLowerCase())).sort((a, b) => b[1] - a[1]).map(([k, v]) => { const o = k.split('|').find(x => x !== n.toLowerCase()), name = [...S.citizens, ...S.players].find(x => x.name.toLowerCase() === o)?.name || o; return `${name}: ${v > 0 ? '+' : ''}${v}`; }); list('Feels about others', rel);

@@ -1,77 +1,16 @@
-name: CI Checks
-
+name: Checks
 on:
-  push:
-    branches: [ main, master ]
+  push: { branches: [main] }
   pull_request:
-    branches: [ main, master ]
-
 jobs:
-  check:
+  test:
     runs-on: ubuntu-latest
-    name: Validate Build
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Java 21
-        uses: actions/setup-java@v4
-        with:
-          java-version: '21'
-          distribution: 'temurin'
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      - name: Download compile dependencies
-        run: |
-          mkdir -p build/deps
-          curl -L -s "https://repo.papermc.io/repository/maven-public/io/papermc/paper/paper-api/1.21.1-R0.1-SNAPSHOT/paper-api-1.21.1-R0.1-20250328.161643-128.jar" -o build/deps/paper-api.jar
-          curl -L -s "https://repo.maven.apache.org/maven2/net/kyori/adventure-api/4.17.0/adventure-api-4.17.0.jar" -o build/deps/adventure-api.jar
-          curl -L -s "https://repo.maven.apache.org/maven2/net/md-5/bungeecord-chat/1.20-R0.2/bungeecord-chat-1.20-R0.2.jar" -o build/deps/bungee-chat.jar
-          curl -L -s "https://repo.maven.apache.org/maven2/net/kyori/adventure-key/4.17.0/adventure-key-4.17.0.jar" -o build/deps/adventure-key.jar
-
-      - name: Compile plugin
-        run: |
-          mkdir -p build/classes
-          javac -source 21 -target 21 \
-            -cp "build/deps/paper-api.jar:build/deps/adventure-api.jar:build/deps/bungee-chat.jar:build/deps/adventure-key.jar" \
-            plugin/src/main/java/com/aigovernor/*.java \
-            -d build/classes/
-          echo "✅ Plugin compiled successfully"
-
-      - name: Validate bots.js syntax
-        run: |
-          node --check bots/bots.js
-          echo "✅ bots.js syntax OK"
-
-      - name: Validate launcher-server.js syntax
-        run: |
-          node --check launcher-server.js
-          echo "✅ launcher-server.js syntax OK"
-
-      - name: Check all required files exist
-        run: |
-          files=(
-            "server/plugins/AIGovernor/config.yml"
-            "plugin/src/main/resources/plugin.yml"
-            "bots/bots.js"
-            "bots/package.json"
-            "launcher.html"
-            "launcher-server.js"
-            "LAUNCHER.bat"
-            "SETUP.bat"
-            "START-SERVER.bat"
-            "START-BOTS.bat"
-            "README.md"
-          )
-          for f in "${files[@]}"; do
-            if [ ! -f "$f" ]; then
-              echo "❌ Missing: $f"
-              exit 1
-            fi
-            echo "✅ Found: $f"
-          done
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - run: npm ci --no-fund --no-audit
+      - run: npm test
+      - run: npm run build-plugin

@@ -31,6 +31,8 @@ public final class AIGovernor extends JavaPlugin {
     final Set<Long> structures = new HashSet<>();
     volatile boolean internetMode = false;
     Location townCenter;
+    /** Open paving beside the fountain; the exact centre is solid stone. */
+    Location townSpawn;
     int townRadius = 60;
 
     @Override public void onEnable() {
@@ -57,11 +59,17 @@ public final class AIGovernor extends JavaPlugin {
         bridge = new Bridge(Integer.parseInt(port), token,
             msg -> getServer().getScheduler().runTask(this, () -> handle(msg)),
             () -> getServer().getScheduler().runTask(this, this::announceReady),
-            () -> getLogger().warning("Lost the brain, reconnecting..."));
+            this::brainLost);
         bridge.start();
     }
 
     @Override public void onDisable() { if (bridge != null) bridge.stop(); if (ops != null) ops.cleanup(); }
+
+    /** If the launcher dies, save and close too, so no orphaned server is left holding the port. */
+    private void brainLost() {
+        getLogger().warning("Lost the launcher. Closing in 45 seconds unless it comes back.");
+        getServer().getScheduler().runTaskLater(this, () -> { if (!bridge.isUp()) getServer().shutdown(); }, 45 * 20L);
+    }
 
     private void announceReady() {
         World w = getServer().getWorlds().get(0);

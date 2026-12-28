@@ -90,7 +90,7 @@ const TYPES = {
   } },
   watchtower: { label: 'Watchtower', make() {
     const p = new Plan().box(-3, 0, -3, 3, 0, 3, 'cobblestone').walls(-2, 1, -2, 2, 12, 2, 'stone_bricks').set(0, 1, 2, null).set(0, 2, 2, null);
-    for (let y = 3; y <= 11; y += 4) for (const [x, z] of [[-2, 0], [2, 0], [0, -2]]) p.set(x, y, z, 'iron_bars');
+    for (let y = 3; y <= 11; y += 4) for (const [x, z] of [[-2, 0], [2, 0]]) p.set(x, y, z, 'iron_bars');
     p.box(0, 1, -1, 0, 13, -1, 'ladder[facing=south]').box(-3, 13, -3, 3, 13, 3, 'spruce_planks').set(0, 13, -1, 'ladder[facing=south]');
     p.walls(-3, 14, -3, 3, 14, 3, 'spruce_fence').posts(-3, 14, -3, 3, 16, 3, 'spruce_log').box(-3, 17, -3, 3, 17, 3, 'dark_oak_slab[type=bottom]');
     return p.set(2, 14, 2, 'lantern').set(-2, 14, 2, 'lantern').set(1, 1, 1, 'lantern');

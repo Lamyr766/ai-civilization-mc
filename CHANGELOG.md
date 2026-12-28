@@ -1,5 +1,24 @@
 # Changelog
 
+## [v3.0.0]
+
+Rebuilt as one app, joining the launcher from v2.1 with the town systems from the `master` branch.
+
+### Added
+- Real gathering, shared stores and 20 buildings raised block by block
+- Trials with a chance to defend yourself, jobs, a shop, elections players can run in, and a daily newspaper
+- Memory that favours what's important and relevant, plus beliefs formed over time
+- Live dashboard with a real map, friendships, settings and world events
+- One-button setup for Java, Ollama and the model. LM Studio and other local servers work too
+- Internet mode with passwords, protected citizen names, plugin source code and tests
+
+### Fixed
+- Bots giving up if they started before the server
+- Commands counted ten times, once per bot
+- Bots duplicating after a kick
+- Structures being rebuilt forever over players' changes
+- A public remote-console password, and bots with operator rights
+
 ## [v2.1.0]
 
 ### Added

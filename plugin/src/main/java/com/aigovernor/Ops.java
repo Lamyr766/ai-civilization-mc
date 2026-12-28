@@ -68,7 +68,8 @@ final class Ops {
             case "town": {
                 g.townCenter = new Location(w, i(o, "x") + .5, i(o, "y") + 1, i(o, "z") + .5);
                 g.townRadius = i(o, "radius");
-                w.setSpawnLocation(g.townCenter);
+                g.townSpawn = g.townCenter.clone().add(4, 0, 5);
+                w.setSpawnLocation(g.townSpawn);
                 return ok();
             }
             case "prepare": return prepare(w, i(o, "x"), i(o, "z"), i(o, "r"));
@@ -131,7 +132,7 @@ final class Ops {
             case "unjail": {
                 g.jailed.remove(s(o, "player").toLowerCase(Locale.ROOT));
                 Player p = g.getServer().getPlayerExact(s(o, "player"));
-                if (p != null && g.townCenter != null) p.teleport(g.townCenter);
+                if (p != null && g.townSpawn != null) p.teleport(g.townSpawn);
                 return ok();
             }
             case "give": {
@@ -275,7 +276,12 @@ final class Ops {
                 w.playSound(c, d.getSoundGroup().getPlaceSound(), .6f, 1f);
                 w.spawnParticle(Particle.BLOCK, c, 6, .3, .3, .3, d);
                 // never wall a builder or a visitor into the masonry
-                if (d.getMaterial().isSolid()) for (Entity en : w.getNearbyEntities(c, .6, 1.2, .6)) if (en instanceof Player p && p.getLocation().getBlock().equals(b)) p.teleport(p.getLocation().add(0, 1, 0));
+                if (d.getMaterial().isSolid()) for (Entity en : w.getNearbyEntities(c, .8, 2, .8)) {
+                    if (!(en instanceof Player p) || !(p.getLocation().getBlock().equals(b) || p.getEyeLocation().getBlock().equals(b))) continue;
+                    Location up = p.getLocation();
+                    for (int k = 0; k < 24 && !(up.getBlock().isPassable() && up.getBlock().getRelative(0, 1, 0).isPassable()); k++) up.add(0, 1, 0);
+                    p.teleport(up);
+                }
             }
         }
         if (by != null) by.swingMainHand();

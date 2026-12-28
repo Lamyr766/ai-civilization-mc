@@ -38,11 +38,11 @@ class Citizen {
   }
   setup(bot) {
     const m = new Movements(bot), c = this.town.state.center, inTown = (b, r) => Math.abs(b.position.x - c.x) < r && Math.abs(b.position.z - c.z) < r ? 100 : 0;
-    m.allowParkour = false; m.maxDropDown = 4; m.allow1by1towers = true;
+    m.allowParkour = false; m.maxDropDown = 4; m.allow1by1towers = true; m.liquidCost = 12;
     m.exclusionAreasBreak = [b => inTown(b, BP.TOWN_RADIUS)]; m.exclusionAreasPlace = [b => inTown(b, BP.TOWN_RADIUS)];
     bot.pathfinder.setMovements(m); bot.pathfinder.thinkTimeout = 4000; bot.pathfinder.tickTimeout = 8;
     this.bridge.do('kit', { player: this.name, items: KIT });
-    bot.on('death', () => { this.died = true; this.town.feed('event', `${this.name} died and was carried home.`, this.name); this.town.remember(this.name, 'I nearly died out there', 7); });
+    bot.on('death', () => { this.died = true; this.town.remember(this.name, 'I nearly died out there', 7); });
   }
   distance(x, z) { const p = this.bot?.entity?.position; return p ? Math.hypot(p.x - x, p.z - z) : 1e9; }
   order(action, who, minutes) { this.orders = [{ action, who, minutes }]; this.interrupt = true; try { this.bot?.pathfinder.setGoal(null); } catch { /* not moving */ } }
@@ -93,7 +93,8 @@ class Citizen {
     const w = this.choices(), keys = Object.keys(w), t = this.town;
     const instinct = () => { let r = Math.random() * keys.reduce((a, k) => a + w[k], 0); return { action: keys.find(k => (r -= w[k]) < 0) || 'rest' }; };
     if (w.defend === 50 || keys.length === 1 || L.status().queued > 5) return instinct();
-    this.doing = 'thinking';
+    if (L.status().avgMs > 5000 && Math.random() < .6) return instinct(); // slow AI: keep the town moving
+    this.doing = 'thinking'; this.why = '';
     try {
       const others = this.crew.awake().filter(c => c !== this);
       const r = await L.ask('plan', this.crew.society.brief(this.info),

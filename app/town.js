@@ -17,7 +17,7 @@ const SHOP = { bread: 4, cooked_beef: 8, torch: 1, oak_log: 3, cobblestone: 1, a
 const JOBS = [['oak_log', 16, 30], ['cobblestone', 48, 30], ['coal', 12, 35], ['raw_iron', 8, 60], ['wheat', 16, 35], ['beef', 8, 40], ['string', 6, 40], ['bone', 6, 30], ['gunpowder', 4, 60], ['white_wool', 8, 40], ['sugar_cane', 12, 35], ['pumpkin', 6, 40], ['leather', 5, 45], ['raw_gold', 5, 80], ['redstone', 16, 60], ['lapis_lazuli', 8, 60], ['honeycomb', 3, 70], ['ender_pearl', 2, 120], ['diamond', 2, 220]];
 /** What one item is worth to the stockpile: [kind, units]. */
 const MATERIALS = {};
-for (const w of ['oak', 'spruce', 'birch', 'jungle', 'acacia', 'dark_oak', 'mangrove', 'cherry']) { MATERIALS[w + '_log'] = ['wood', 4]; MATERIALS[w + '_planks'] = ['wood', 1]; }
+for (const w of ['oak', 'spruce', 'birch', 'jungle', 'acacia', 'dark_oak', 'mangrove', 'cherry']) { MATERIALS[w + '_log'] = ['wood', 6]; MATERIALS[w + '_planks'] = ['wood', 1]; }
 Object.assign(MATERIALS, { cobblestone: ['stone', 1], stone: ['stone', 1], cobbled_deepslate: ['stone', 1], andesite: ['stone', 1], diorite: ['stone', 1], granite: ['stone', 1], tuff: ['stone', 1],
   coal: ['ore', 2], raw_copper: ['ore', 1], raw_iron: ['ore', 4], iron_ingot: ['ore', 5], raw_gold: ['ore', 6], gold_ingot: ['ore', 7], redstone: ['ore', 1], lapis_lazuli: ['ore', 1], diamond: ['ore', 20], emerald: ['ore', 20],
   wheat: ['food', 2], bread: ['food', 5], beef: ['food', 4], cooked_beef: ['food', 6], porkchop: ['food', 4], mutton: ['food', 3], chicken: ['food', 3], apple: ['food', 3], carrot: ['food', 1], potato: ['food', 1], rabbit: ['food', 2] });
@@ -38,7 +38,7 @@ class Town extends EventEmitter {
   fresh(worldId) {
     const people = {};
     for (const c of CITIZENS) people[low(c.name)] = { name: c.name, citizen: true, gold: 100, rep: 60, crimes: 0, given: 0 };
-    return { version: 3, worldId, center: null, day: 1, day0: null, governor: 'PixelPete', termDay: 1, treasury: 800, tax: 5, stock: { wood: 160, stone: 160, ore: 40, food: 40 },
+    return { version: 3, worldId, center: null, day: 1, day0: null, governor: 'PixelPete', termDay: 1, treasury: 800, tax: 5, stock: { wood: 300, stone: 200, ore: 60, food: 60 },
       laws: ['no_violence', 'no_vandalism'], projects: [], people, rel: {}, minds: {}, jobs: [], jobSeq: 0, election: null, runners: [], log: [], gazette: [], wish: null, decree: '' };
   }
   save(force) {

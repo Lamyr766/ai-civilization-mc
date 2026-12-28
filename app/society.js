@@ -30,6 +30,7 @@ class Society {
   tell(player, text) { this.bridge.do('tell', { player, text }); }
   who(name) { return CITIZENS.find(c => low(c.name) === low(name)); }
   voice(name, text, tag) {
+    if (text.length < 3 || low(text) === low(name)) return; // small models sometimes answer with just a name
     const c = this.who(name), title = tag || (name === this.town.state.governor ? 'Governor' : c?.role || '');
     this.bridge.do('say', { name, title, text, color: name === this.town.state.governor ? '§6' : '§2' });
     this.town.feed('chat', text, name);
@@ -63,7 +64,8 @@ class Society {
     if (this.trial && low(this.trial.name) === low(m.player)) { this.trial.defence.push(m.detail); return; }
     if (t.night && t.state.laws.includes('quiet_nights') && m.detail.length > 4 && m.detail === m.detail.toUpperCase() && /[A-Z]{4}/.test(m.detail)) this.charge(m.player, 'quiet_nights', `shouted "${m.detail.slice(0, 60)}" at night`);
     const msg = low(m.detail), awake = this.crew.awake();
-    let c = awake.find(c => msg.includes(low(c.name)) || msg.split(/\W+/).some(w => w.length > 3 && low(c.name).startsWith(w))) || (msg.includes('governor') && awake.find(c => c.name === t.state.governor));
+    const said = new Set(msg.split(/[^\p{L}\d]+/u)), nick = c => c.name.match(/[A-Z][a-z]+/g).some(w => said.has(low(w)));
+    let c = awake.find(c => msg.includes(low(c.name))) || awake.find(nick) || (msg.includes('governor') && awake.find(c => c.name === t.state.governor));
     const last = this.lastReply.get(low(m.player));
     if (!c && last && Date.now() - last.t < 45000) c = awake.find(c => c.name === last.name && c.distance(m.x, m.z) < 40);
     c ||= awake.filter(c => c.distance(m.x, m.z) < 16).sort((a, b) => a.distance(m.x, m.z) - b.distance(m.x, m.z))[0] || (Math.random() < .35 ? rand(awake) : null);
@@ -87,10 +89,10 @@ class Society {
     const t = this.town, A = this.who(a.name), B = this.who(b.name);
     try {
       const r = await L.ask('talk', `You write short, lively dialogue for citizens of a Minecraft town, in ${config.language}. ${A.name} (${A.role}) is ${A.persona}. ${B.name} (${B.role}) is ${B.persona}. They are ${t.feeling(a.name, b.name)}s. Governor: ${t.state.governor}. Day ${t.state.day}.`,
-        `${A.name} remembers:\n${t.recall(a.name, b.name, 3).join('\n') || 'nothing special'}\n${B.name} remembers:\n${t.recall(b.name, a.name, 3).join('\n') || 'nothing special'}\n\nWrite what each says, under 20 words each, about something specific above. "change" is how their friendship shifts. "gist" sums it up in one sentence.`,
+        `${A.name} remembers:\n${t.recall(a.name, b.name, 3).join('\n') || 'nothing special'}\n${B.name} remembers:\n${t.recall(b.name, a.name, 3).join('\n') || 'nothing special'}\n\n"first" is ${A.name} speaking to ${B.name}. "second" is ${B.name} answering ${A.name}. Under 20 words each, spoken words only, about something specific above. "change" is how their friendship shifts. "gist" sums it up in one sentence.`,
         obj({ first: str(140), second: str(140), change: int(-8, 8), gist: str(140) }), 150);
-      if (!r.first) return;
-      this.voice(a.name, r.first); await new Promise(f => setTimeout(f, 3500)); if (r.second) this.voice(b.name, r.second);
+      if (!/\s/.test(r.first)) return;
+      this.voice(a.name, r.first); await new Promise(f => setTimeout(f, 3500)); if (/\s/.test(r.second)) this.voice(b.name, r.second);
       t.relate(a.name, b.name, r.change); const g = r.gist || `${a.name} and ${b.name} talked`; t.remember(a.name, g, 3); t.remember(b.name, g, 3);
     } catch { t.relate(a.name, b.name, Math.floor(Math.random() * 5) - 1); }
   }
@@ -118,15 +120,15 @@ class Society {
     let v;
     try {
       v = await L.ask('court', this.brief(judge),
-        `You are the judge. Law broken: "${LAWS[c.law] || 'Do not steal from the town'}".\nThe accused, ${c.name}, ${c.what}. Reputation: ${t.standing(p.rep)}. Past convictions: ${p.crimes}. Gold: ${p.gold}. To you they are ${t.feeling(judge.name, c.name)}.\nTheir defence: ${c.defence.length ? '"' + c.defence.join(' ').slice(0, 400) + '"' : own ? 'a shrug' : 'silence'}\n\nBe fair but true to your character. A good defence can win mercy. Choose a verdict and say it aloud in one or two sentences.`,
-        obj({ speech: str(240), verdict: pick('acquit', 'warn', 'fine', 'jail'), fine: int(5, 100), minutes: int(1, 5) }), 140);
+        `You are the judge. Law broken: "${LAWS[c.law] || 'Do not steal from the town'}".\nThe accused, ${c.name}, ${c.what}. Reputation: ${t.standing(p.rep)}. Past convictions: ${p.crimes}. Gold: ${p.gold}. To you they are ${t.feeling(judge.name, c.name)}.\nTheir defence: ${c.defence.length ? '"' + c.defence.join(' ').slice(0, 400) + '"' : own ? 'a shrug' : 'silence'}\n\nBe fair but true to your character. A good defence can win mercy. Fines run from 5 to 100 gold and jail from 1 to 5 minutes. Choose the verdict first, then announce exactly that verdict aloud in one or two sentences, with no other punishment.`,
+        obj({ verdict: pick('acquit', 'warn', 'fine', 'jail'), fine: int(5, 100), minutes: int(1, 5), speech: str(240) }), 140);
     } catch { v = { speech: '', verdict: p.crimes > 1 ? 'jail' : p.crimes ? 'fine' : 'warn', fine: 20, minutes: 2 }; }
     const fine = Math.min(v.fine, p.gold), text = { acquit: `${c.name} was found not guilty.`, warn: `${c.name} was let off with a warning.`, fine: `${c.name} was fined ${fine} gold.`, jail: `${c.name} was sentenced to ${v.minutes} minute${v.minutes > 1 ? 's' : ''} in jail.` }[v.verdict];
     if (v.speech) this.voice(judge.name, v.speech, 'Judge');
     if (v.verdict === 'warn') t.rep(c.name, -3);
     if (v.verdict === 'fine') { t.gold(c.name, -fine); t.state.treasury += fine; p.crimes++; t.rep(c.name, -8); }
     if (v.verdict === 'jail') { t.rep(c.name, -14); if (own) { p.crimes++; this.crew.get(c.name)?.order('jail', null, v.minutes); } else t.jail(c.name, v.minutes); }
-    t.feed('court', text); t.news(text, 6); this.trial = null;
+    t.news(text, 6); this.trial = null;
     setTimeout(() => this.nextTrial().catch(() => { this.trial = null; }), 3000);
   }
 
@@ -145,9 +147,9 @@ class Society {
   async council() {
     const t = this.town, s = t.state, g = this.official, open = t.options(), can = Object.keys(LAWS).filter(l => !s.laws.includes(l));
     try {
-      const r = await L.ask('council', this.brief(g), `As Governor, set today's policy. Tax is ${s.tax}%, treasury ${s.treasury} gold.\nRecent events:\n${s.log.filter(e => ['news', 'court', 'event'].includes(e.kind)).slice(-8).map(e => e.text).join('\n')}\nLaws you could add: ${can.map(l => `${l} (${LAWS[l]})`).join(', ') || 'none'}.\nBuildings you could order next: ${open.join(', ') || 'none'}.\nChange laws rarely. "decree" is what you announce to the town, one sentence.`,
+      const r = await L.ask('council', this.brief(g), `As Governor, set today's policy. Tax is ${s.tax}%, treasury ${s.treasury} gold.\nRecent events:\n${s.log.filter(e => ['news', 'court', 'event'].includes(e.kind)).slice(-8).map(e => e.text).join('\n')}\nLaws you could add: ${can.map(l => `${l} (${LAWS[l]})`).join(', ') || 'none'}.\nBuildings you could order next: ${open.join(', ') || 'none'}.\nChange laws rarely. "decree" is what you announce to the town: one sentence, without numbers.`,
         obj({ decree: str(200), enact: pick('none', can), repeal: pick('none', s.laws.filter(l => !/violence|vandalism/.test(l))), build: pick('none', open), tax: int(0, 25) }), 130);
-      if (r.decree) { s.decree = r.decree; this.voice(g.name, r.decree); }
+      if (/\s\S+\s/.test(r.decree)) { s.decree = r.decree; this.voice(g.name, r.decree); }
       if (r.enact !== 'none') this.enact(r.enact); else if (r.repeal !== 'none') this.repeal(r.repeal);
       if (r.build !== 'none') s.wish = r.build;
       const tax = clamp(r.tax, s.tax - 5, s.tax + 5); if (tax !== s.tax) { s.tax = tax; t.news(`The tax rate is now ${tax}%.`, 3); }

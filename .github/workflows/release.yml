@@ -1,160 +1,24 @@
-name: Build and Release
-
+name: Release
 on:
-  push:
-    tags:
-      - 'v*.*.*'   # triggers on any tag like v2.1.0, v3.0.0 etc
-
-permissions:
-  contents: write  # needed to create GitHub releases
-
+  push: { tags: ['v*.*.*'] }
+permissions: { contents: write }
 jobs:
   release:
     runs-on: ubuntu-latest
-    name: Build & Publish Release
-
     steps:
-      # ── 1. Checkout repo ──────────────────────────────────────
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      # ── 2. Set up Java 21 (for plugin compilation) ───────────
-      - name: Set up Java 21
-        uses: actions/setup-java@v4
-        with:
-          java-version: '21'
-          distribution: 'temurin'
-
-      # ── 3. Set up Node.js (for bots) ──────────────────────────
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      # ── 4. Download Paper API for compilation ─────────────────
-      - name: Download Paper API jar
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - run: npm ci --no-fund --no-audit && npm test
+      - name: Build the plugin in a scratch folder, so server files stay clean
+        run: mkdir scratch && node build-plugin.js scratch && rm -rf scratch
+      - name: Package
         run: |
-          mkdir -p build/deps
-          curl -L -s "https://repo.papermc.io/repository/maven-public/io/papermc/paper/paper-api/1.21.1-R0.1-SNAPSHOT/paper-api-1.21.1-R0.1-20250328.161643-128.jar" \
-            -o build/deps/paper-api.jar
-          curl -L -s "https://repo.maven.apache.org/maven2/net/kyori/adventure-api/4.17.0/adventure-api-4.17.0.jar" \
-            -o build/deps/adventure-api.jar
-          curl -L -s "https://repo.maven.apache.org/maven2/net/md-5/bungeecord-chat/1.20-R0.2/bungeecord-chat-1.20-R0.2.jar" \
-            -o build/deps/bungee-chat.jar
-          curl -L -s "https://repo.maven.apache.org/maven2/net/kyori/adventure-key/4.17.0/adventure-key-4.17.0.jar" \
-            -o build/deps/adventure-key.jar
-          echo "Dependencies downloaded:"
-          ls -lh build/deps/
-
-      # ── 5. Compile plugin ─────────────────────────────────────
-      - name: Compile AI Governor plugin
-        run: |
-          mkdir -p build/classes
-          javac -source 21 -target 21 \
-            -cp "build/deps/paper-api.jar:build/deps/adventure-api.jar:build/deps/bungee-chat.jar:build/deps/adventure-key.jar" \
-            plugin/src/main/java/com/aigovernor/*.java \
-            -d build/classes/
-          cp plugin/src/main/resources/plugin.yml build/classes/
-          cp plugin/src/main/resources/config.yml build/classes/
-          jar cf AIGovernor-${{ github.ref_name }}.jar -C build/classes .
-          echo "Plugin JAR built:"
-          ls -lh AIGovernor-${{ github.ref_name }}.jar
-
-      # ── 6. Download Paper server jar ──────────────────────────
-      - name: Download Paper 1.21.1 server
-        run: |
-          curl -L -s "https://api.papermc.io/v2/projects/paper/versions/1.21.1/builds/132/downloads/paper-1.21.1-132.jar" \
-            -o server/paper.jar
-          echo "Paper downloaded:"
-          ls -lh server/paper.jar
-
-      # ── 7. Copy built plugin into server ──────────────────────
-      - name: Install plugin into server
-        run: |
-          mkdir -p server/plugins/AIGovernor
-          cp AIGovernor-${{ github.ref_name }}.jar server/plugins/
-          cp plugin/src/main/resources/config.yml server/plugins/AIGovernor/
-          echo "eula=true" > server/eula.txt
-
-      # ── 8. Package release zip ────────────────────────────────
-      - name: Package release zip
-        run: |
-          TAG=${{ github.ref_name }}
-          ZIP_NAME="AI-Governor-${TAG}.zip"
-
-          zip -r "${ZIP_NAME}" \
-            server/ \
-            bots/ \
-            launcher.html \
-            launcher-server.js \
-            LAUNCHER.bat \
-            SETUP.bat \
-            START-SERVER.bat \
-            START-BOTS.bat \
-            README.md \
-            .gitignore \
-            --exclude "bots/node_modules/*" \
-            --exclude "server/world*" \
-            --exclude "server/logs/*" \
-            --exclude "server/cache/*" \
-            --exclude "server/libraries/*"
-
-          echo "Release zip:"
-          ls -lh "${ZIP_NAME}"
-          echo "ZIP_NAME=${ZIP_NAME}" >> $GITHUB_ENV
-
-      # ── 9. Extract version notes from CHANGELOG.md (optional) ─
-      - name: Get release notes
-        id: notes
-        run: |
-          TAG=${{ github.ref_name }}
-          # Try to extract notes from CHANGELOG.md if it exists
-          if [ -f CHANGELOG.md ]; then
-            # Extract section between this tag and the previous one
-            NOTES=$(awk "/^## \[?${TAG}\]?/{found=1; next} found && /^## /{exit} found{print}" CHANGELOG.md)
-            if [ -z "$NOTES" ]; then
-              NOTES="Release ${TAG} — see README.md for details."
-            fi
-          else
-            NOTES="Release ${TAG} — see README.md for details."
-          fi
-          echo "NOTES<<EOF" >> $GITHUB_ENV
-          echo "$NOTES" >> $GITHUB_ENV
-          echo "EOF" >> $GITHUB_ENV
-
-      # ── 10. Create GitHub Release ─────────────────────────────
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.ref_name }}
-          name: "AI Governor ${{ github.ref_name }}"
-          body: |
-            ## AI Governor Minecraft Server ${{ github.ref_name }}
-
-            ### Quick Start
-            1. Download `AI-Governor-${{ github.ref_name }}.zip` below
-            2. Extract anywhere on your PC
-            3. Run `SETUP.bat` (first time — installs Ollama + AI model ~2GB)
-            4. Run `LAUNCHER.bat` — opens the launcher in your browser
-            5. Click **Start Server** → connect TLauncher `Release 1.21.11` → `localhost`
-            6. Click **Start Bots** — 10 AI citizens join automatically
-
-            ### Requirements
-            - Java 21+ · [adoptium.net](https://adoptium.net)
-            - Node.js LTS · [nodejs.org](https://nodejs.org)
-            - ~4GB RAM · ~4GB disk space
-
-            ### What's included
-            - ✅ Paper 1.21.1 server (pre-downloaded)
-            - ✅ AIGovernor plugin (pre-compiled)
-            - ✅ 10 AI bot personalities
-            - ✅ GUI Launcher
-            - ✅ Powered by Ollama — 100% free, no API keys
-
-            ---
-            ${{ env.NOTES }}
-          files: ${{ env.ZIP_NAME }}
-          draft: false
-          prerelease: false
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          mkdir AI-Civilization
+          cp -r app server plugin LAUNCHER.bat launcher.sh build-plugin.js package.json package-lock.json README.md CHANGELOG.md AI-Civilization/
+          rm -rf AI-Civilization/plugin/build
+          zip -r "AI-Civilization-${GITHUB_REF_NAME}.zip" AI-Civilization
+      - run: gh release create "$GITHUB_REF_NAME" "AI-Civilization-${GITHUB_REF_NAME}.zip" --generate-notes
+        env: { GH_TOKEN: '${{ github.token }}' }
