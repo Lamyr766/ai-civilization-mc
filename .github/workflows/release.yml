@@ -20,5 +20,8 @@ jobs:
           cp -r app server plugin LAUNCHER.bat launcher.sh build-plugin.js package.json package-lock.json README.md CHANGELOG.md AI-Civilization/
           rm -rf AI-Civilization/plugin/build
           zip -r "AI-Civilization-${GITHUB_REF_NAME}.zip" AI-Civilization
-      - run: gh release create "$GITHUB_REF_NAME" "AI-Civilization-${GITHUB_REF_NAME}.zip" --generate-notes
+      - name: Attach the zip, whether the release was made on the website or not
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
+          gh release upload "$GITHUB_REF_NAME" "AI-Civilization-${GITHUB_REF_NAME}.zip" --clobber
         env: { GH_TOKEN: '${{ github.token }}' }
