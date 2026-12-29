@@ -20,8 +20,14 @@ public final class AIGovernor extends JavaPlugin {
     Bridge bridge;
     Ops ops;
     Accounts accounts;
-    /** Lower-case citizen names. Only the brain may log these in. */
-    final Set<String> citizens = ConcurrentHashMap.newKeySet();
+    /** Lower-case citizen name -> town id. Only the brain may log these in. */
+    final Map<String, String> citizens = new ConcurrentHashMap<>();
+    static final String HOME = "home";
+    record Town(Location center, Location spawn, int radius) {}
+    final Map<String, Town> towns = new ConcurrentHashMap<>();
+    volatile boolean war = false;
+    /** Lower-case names of players the rival town may fight back against. */
+    final Set<String> foes = ConcurrentHashMap.newKeySet();
     /** Citizen name -> login ticket expiry (ms). */
     final Map<String, Long> tickets = new ConcurrentHashMap<>();
     final Set<UUID> loggedIn = ConcurrentHashMap.newKeySet();
@@ -30,10 +36,6 @@ public final class AIGovernor extends JavaPlugin {
     /** Blocks that belong to town buildings. */
     final Set<Long> structures = new HashSet<>();
     volatile boolean internetMode = false;
-    Location townCenter;
-    /** Open paving beside the fountain; the exact centre is solid stone. */
-    Location townSpawn;
-    int townRadius = 60;
 
     @Override public void onEnable() {
         String port = System.getenv("AICIV_PORT"), token = System.getenv("AICIV_TOKEN");
@@ -41,7 +43,7 @@ public final class AIGovernor extends JavaPlugin {
             Files.createDirectories(getDataFolder().toPath());
             accounts = new Accounts(getDataFolder().toPath().resolve("accounts.json"));
             Path names = getDataFolder().toPath().resolve("citizens.txt");
-            if (Files.exists(names)) citizens.addAll(Files.readAllLines(names));
+            if (Files.exists(names)) for (String n : Files.readAllLines(names)) citizens.put(n, HOME);
             // Remembered so that internet mode still protects the server while the brain is away.
             internetMode = Files.exists(getDataFolder().toPath().resolve("internet-mode"));
         } catch (Exception e) {
@@ -95,11 +97,18 @@ public final class AIGovernor extends JavaPlugin {
     static JsonObject event(String type) { JsonObject o = new JsonObject(); o.addProperty("t", type); return o; }
     void send(JsonObject o) { if (bridge != null) bridge.send(o); }
 
-    boolean isCitizen(Player p) { return citizens.contains(p.getName().toLowerCase(Locale.ROOT)); }
+    boolean isCitizen(Player p) { return citizens.containsKey(p.getName().toLowerCase(Locale.ROOT)); }
     boolean locked(Player p) { return internetMode && !isCitizen(p) && !loggedIn.contains(p.getUniqueId()); }
-    boolean inTown(Location l) {
-        return townCenter != null && l.getWorld().equals(townCenter.getWorld())
-            && Math.abs(l.getX() - townCenter.getX()) <= townRadius && Math.abs(l.getZ() - townCenter.getZ()) <= townRadius;
+    String townOf(Player p) { return citizens.getOrDefault(p.getName().toLowerCase(Locale.ROOT), HOME); }
+    /** Where this player or citizen belongs when they respawn or are released. */
+    Location spawnOf(Player p) { Town t = towns.get(townOf(p)); return t == null ? null : t.spawn; }
+    /** Id of the town this place is in, or null. */
+    String townAt(Location l) {
+        for (var e : towns.entrySet()) {
+            Town t = e.getValue();
+            if (l.getWorld().equals(t.center.getWorld()) && Math.abs(l.getX() - t.center.getX()) <= t.radius && Math.abs(l.getZ() - t.center.getZ()) <= t.radius) return e.getKey();
+        }
+        return null;
     }
     static long key(int x, int y, int z) { return ((long) x & 0x3FFFFFF) << 38 | ((long) z & 0x3FFFFFF) << 12 | (y & 0xFFF); }
 

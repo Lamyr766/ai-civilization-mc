@@ -12,6 +12,11 @@ const DEFAULTS = {
   serverMemoryGB: 3,
   internetMode: false,                      // players must /register and /login
   electionEveryDays: 3,
+  yearsPerDay: 3,                           // how fast citizens age. 0 stops time for them
+  rival: true,                              // the second town
+  townName: 'Maplewick',
+  voices: false, voiceRange: 'all',         // spoken voices, once downloaded
+  phone: false, phoneAnywhere: false,       // phone view on Wi-Fi, and over the internet
   language: 'English',
   dashboardPort: 3737,
   gamePort: 25565,
@@ -41,6 +46,10 @@ function update(patch) {
   if (patch.citizens != null) p.citizens = clampInt(patch.citizens, 1, 10);
   if (patch.serverMemoryGB != null) p.serverMemoryGB = clampInt(patch.serverMemoryGB, 2, 16);
   if (patch.electionEveryDays != null) p.electionEveryDays = clampInt(patch.electionEveryDays, 1, 30);
+  if (patch.yearsPerDay != null) p.yearsPerDay = clampInt(patch.yearsPerDay, 0, 10);
+  if (typeof patch.townName === 'string' && /^[\p{L}\d' -]{2,24}$/u.test(patch.townName.trim())) p.townName = patch.townName.trim();
+  for (const k of ['rival', 'voices', 'phone', 'phoneAnywhere']) if (typeof patch[k] === 'boolean') p[k] = patch[k];
+  if (['all', 'near'].includes(patch.voiceRange)) p.voiceRange = patch.voiceRange;
   if (typeof patch.internetMode === 'boolean') p.internetMode = patch.internetMode;
   if (['English', 'Québécois French'].includes(patch.language)) p.language = patch.language;
   Object.assign(config, p);

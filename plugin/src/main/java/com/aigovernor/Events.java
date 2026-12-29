@@ -31,7 +31,7 @@ final class Events implements Listener {
         if (detail != null) o.addProperty("detail", detail);
         Location l = p.getLocation();
         o.addProperty("x", l.getBlockX()); o.addProperty("y", l.getBlockY()); o.addProperty("z", l.getBlockZ());
-        o.addProperty("inTown", g.inTown(l));
+        o.addProperty("town", g.townAt(l));
         g.send(o);
     }
     private boolean once(String key, long ms) {
@@ -47,7 +47,7 @@ final class Events implements Listener {
     // ---- identity ----
     @EventHandler(priority = EventPriority.LOWEST) public void preLogin(AsyncPlayerPreLoginEvent e) {
         String n = e.getName().toLowerCase(Locale.ROOT);
-        if (g.citizens.contains(n)) {
+        if (g.citizens.containsKey(n)) {
             Long until = g.tickets.remove(n);
             if (until == null || until < System.currentTimeMillis())
                 e.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER, "That name belongs to a citizen of this town.");
@@ -60,8 +60,8 @@ final class Events implements Listener {
     }
     @EventHandler public void join(PlayerJoinEvent e) {
         Player p = e.getPlayer();
-        if (g.isCitizen(p)) { e.setJoinMessage(null); g.ops.dress(p); return; }
-        if (!p.hasPlayedBefore() && g.townSpawn != null) p.teleport(g.townSpawn);
+        if (g.isCitizen(p)) { e.setJoinMessage(null); g.ops.dress(p); if (!p.hasPlayedBefore() && g.spawnOf(p) != null) p.teleport(g.spawnOf(p)); return; }
+        if (!p.hasPlayedBefore() && g.spawnOf(p) != null) p.teleport(g.spawnOf(p));
         if (g.locked(p)) p.sendMessage(g.accounts.exists(p.getName()) ? "§eWelcome back. Use /login <password>" : "§ePick a password: /register <password>");
         else sendJoin(g, p);
     }
@@ -92,7 +92,7 @@ final class Events implements Listener {
     @EventHandler public void respawn(PlayerRespawnEvent e) {
         Location cell = g.jailed.get(e.getPlayer().getName().toLowerCase(Locale.ROOT));
         if (cell != null) e.setRespawnLocation(cell);
-        else if (g.townSpawn != null && (g.isCitizen(e.getPlayer()) || !e.isBedSpawn())) e.setRespawnLocation(g.townSpawn);
+        else if (g.spawnOf(e.getPlayer()) != null && (g.isCitizen(e.getPlayer()) || !e.isBedSpawn())) e.setRespawnLocation(g.spawnOf(e.getPlayer()));
     }
 
     // ---- what the town notices ----
@@ -109,7 +109,7 @@ final class Events implements Listener {
         JsonObject o = AIGovernor.event("death");
         o.addProperty("player", p.getName());
         o.addProperty("detail", how == null ? p.getName() + " died" : how);
-        o.addProperty("inTown", g.inTown(p.getLocation()));
+        o.addProperty("town", g.townAt(p.getLocation()));
         if (k != null && k != p) o.addProperty("killer", k.getName());
         g.send(o);
     }
@@ -119,7 +119,12 @@ final class Events implements Listener {
         if (!(src instanceof Player a)) return;
         if (held(a)) { e.setCancelled(true); return; }
         if (e.getEntity() instanceof Player v && v != a) {
-            if (g.isCitizen(a) || g.locked(v)) { e.setCancelled(true); return; }
+            if (g.locked(v)) { e.setCancelled(true); return; }
+            if (g.isCitizen(a)) { // citizens only ever fight the other town, and only in wartime
+                boolean enemy = g.isCitizen(v) ? !g.townOf(a).equals(g.townOf(v)) : !g.townOf(a).equals(AIGovernor.HOME) && g.foes.contains(v.getName().toLowerCase(Locale.ROOT));
+                if (!g.war || !enemy) e.setCancelled(true);
+                return;
+            }
             if (once("hit" + a.getName(), 8000)) say(g, "attack", a, v.getName());
         }
     }
@@ -127,7 +132,7 @@ final class Events implements Listener {
     @EventHandler public void kill(EntityDeathEvent e) {
         Player k = e.getEntity().getKiller();
         if (k == null || e.getEntity() instanceof Player || g.isCitizen(k)) return;
-        if (e.getEntity() instanceof Animals && g.inTown(e.getEntity().getLocation())) say(g, "animal", k, e.getEntity().getType().name().toLowerCase(Locale.ROOT));
+        if (e.getEntity() instanceof Animals && g.townAt(e.getEntity().getLocation()) != null) say(g, "animal", k, e.getEntity().getType().name().toLowerCase(Locale.ROOT));
         else if (e.getEntity() instanceof Monster && once("mob" + k.getName(), 1500)) say(g, "monster", k, e.getEntity().getType().name().toLowerCase(Locale.ROOT));
     }
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true) public void broke(BlockBreakEvent e) {
@@ -157,6 +162,6 @@ final class Events implements Listener {
         if (e.getAction() == Action.PHYSICAL && e.getClickedBlock() != null && e.getClickedBlock().getType() == Material.FARMLAND && structure(e.getClickedBlock())) e.setCancelled(true);
     }
     @EventHandler public void spawn(CreatureSpawnEvent e) {
-        if (e.getSpawnReason() == CreatureSpawnEvent.SpawnReason.NATURAL && e.getEntity() instanceof Monster && g.inTown(e.getLocation())) e.setCancelled(true);
+        if (e.getSpawnReason() == CreatureSpawnEvent.SpawnReason.NATURAL && e.getEntity() instanceof Monster && g.townAt(e.getLocation()) != null) e.setCancelled(true);
     }
 }

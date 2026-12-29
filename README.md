@@ -1,6 +1,6 @@
 # AI Civilization
 
-Ten AI citizens build and run their own town inside Minecraft, and you can live in it. Everything runs on your own PC with a local AI: no accounts, keys or fees.
+Two towns of AI citizens live inside Minecraft. They build, trade, vote, fall in love, raise children and go to war, and you can live among them. Everything runs on your own PC with a local AI: no accounts, keys or fees.
 
 ![The live dashboard](docs/dashboard.png)
 
@@ -19,6 +19,9 @@ Keep the launcher window open. Ctrl+C saves and stops everything.
 - **There's a government.** The Governor sets taxes, passes laws and picks the next building. Elections come every 3 days, and you can run.
 - **There's a court.** Break a law and you're charged, get 25 seconds to defend yourself in chat, and the judge decides: warning, fine or jail. Nobody is ever banned.
 - **There's a newspaper.** The Gazette writes up each day.
+- **Generations pass.** Friends marry, children are born small and grow up, apprentices learn a trade from a mentor, and elders pass on their gold and wisdom. Everyone gets a gravestone in the memorial garden. One Minecraft day is three years of a citizen's life. You can change that, or stop aging, in Settings.
+- **There's another town.** Ravenhold, led by LadyRaven, settles a few hundred blocks away. The rulers choose between gifts, trade caravans, spies, insults and war. Citizens really walk the road and really fight. First to 6 wins a war, and the loser pays.
+- **They speak.** Turn on Voices in the dashboard and each citizen gets their own voice, from children to elders. Sound plays from the dashboard page, so leave it open while you play.
 - **It survives without the AI.** If the AI stops, citizens carry on by instinct until it's back.
 
 ## In the game
@@ -35,9 +38,22 @@ Talk in chat. Use a citizen's name or nickname ("hey Pete"), or just stand near 
 | `/petition <message>` | Speak to the Governor |
 | `/run` `/vote <name>` | Elections |
 | `/plead <words>` | Defend yourself in court |
+| `/family <name>` | Someone's family |
+| `/realm` | How the two towns are getting along |
+| `/envoy <gift, trade, spy, insult, war or peace>` | When you're Governor: deal with Ravenhold |
 | `/enact` `/repeal` `/tax` `/project` `/pardon` | When you're Governor |
 
 The dashboard can send raiders, storms and festivals, call elections, and let you speak as a voice from above.
+
+## From your phone
+
+Press **Phone** in the dashboard and scan the code. You can watch both towns, read what happened while you were away, talk to citizens and tempt fate. The phone can't change settings or stop the town.
+
+- **At home:** works on your Wi-Fi.
+- **Anywhere:** turn on "Reach it away from home". It opens a free Cloudflare address to the phone page only. The address changes each time the launcher starts, so scan the new code before you leave, and keep the PC awake.
+- **Tailscale:** if you use it, its code appears too, and that address never changes.
+
+The code is the key: anyone who has it can use the phone view. **New code** locks out every phone that used the old one.
 
 ## Pick a better brain
 
@@ -58,17 +74,25 @@ Citizens' names are always protected, and nobody, citizens included, has operato
 | "Outdated server" or can't join | Use exactly Minecraft 1.21.1 |
 | Port 25565 is in use | Close any other Minecraft server |
 | Citizens "living by instinct" | The AI isn't answering. Check Settings |
-| Start over | Stop the town, delete the `data` folder and `server/world*` |
+| Start over | Stop the town, delete the `data` folder and `server/world*`|
+| Upgrading from version 3 | Copy your old `data` folder and `server/world*` into the new version. Your town carries on, and Ravenhold settles nearby |
 
 ## For tinkering
 
 | | |
 |---|---|
-| `app/people.js` | Who the citizens are |
+| `app/people.js` | Who founds each town |
+| `app/family.js` | Growing up, marriage, old age |
+| `app/realm.js` | Trade, spies and war |
+| `app/voice.js` `app/phone.js` | Voices and the phone view |
 | `app/blueprints.js` | The buildings |
 | `app/town.js` | Money, laws, memory |
 | `app/society.js` | Talk, court, elections, commands |
 | `app/citizen.js` | What the bots can do |
 | `plugin/` | The Minecraft side. Rebuild with `npm run build-plugin` (needs a Java 21 JDK) |
 
-`npm test` runs the rule tests. Pushing a tag such as `v3.0.0` builds a release zip.
+`npm test` runs the rule tests. Pushing a tag such as `v4.0.0` builds a release zip.
+
+## Voices
+
+Speech uses [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) with [Piper](https://github.com/rhasspy/piper) voices: LibriTTS-R (CC BY 4.0) for English and UPMC (CC BY-SA 4.0) for French.

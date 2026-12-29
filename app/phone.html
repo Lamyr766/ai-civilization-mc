@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#12201c">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Town watch</title>
+<style>
+:root { --bg:#12201c; --panel:#1a2c26; --line:#2d463d; --ink:#ecf1e6; --dim:#9db3a7; --gold:#f0b94a; }
+* { box-sizing:border-box; } body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.45 system-ui,Roboto,sans-serif; padding-bottom:calc(74px + env(safe-area-inset-bottom)); }
+h1,h2,p { margin:0; } h1 { font:600 23px/1.2 Georgia,serif; } h2 { font-size:16px; }
+header { padding:16px 16px 10px; display:flex; justify-content:space-between; align-items:start; gap:12px; }
+.dim { color:var(--dim); } .small { font-size:14px; }
+button,input,select { font:inherit; color:inherit; min-height:46px; border-radius:10px; border:1px solid var(--line); background:#264037; padding:8px 14px; }
+button:active { background:#31524a; } button:disabled { opacity:.45; } input,select { background:#0e1916; min-width:0; } :focus-visible { outline:2px solid var(--gold); outline-offset:2px; }
+main { padding:0 16px; display:grid; gap:14px; } main > div { display:grid; gap:14px; } [hidden] { display:none!important; }
+section { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px; min-width:0; overflow-wrap:anywhere; }
+#msg { margin:0 16px 12px; padding:12px 14px; border-radius:10px; background:#3b2a1a; color:#ffdca3; } #msg:empty { display:none; }
+#box { position:relative; aspect-ratio:1; border-radius:8px; overflow:hidden; background:#0c1613; margin-top:10px; } canvas { position:absolute; inset:0; width:100%; height:100%; } #land { image-rendering:pixelated; }
+.row { display:flex; gap:8px; } .row > * { flex:1; } .grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px; }
+.bar { height:8px; background:#0e1916; border-radius:4px; overflow:hidden; margin:8px 0; } .bar span { display:block; height:100%; background:var(--gold); }
+.item { padding:9px 0; border-top:1px solid var(--line); } .item:first-child { border-top:0; } .item b { font-weight:600; } .news { color:var(--gold); }
+#c-list .item { display:grid; grid-template-columns:12px 1fr auto; gap:0 10px; } #c-list i { width:12px; height:12px; border-radius:3px; margin-top:6px; border:1px solid #fff5; } #c-list small { grid-column:2/4; color:var(--dim); font-size:14px; }
+nav { position:fixed; inset:auto 0 0; display:flex; background:#0e1916; border-top:1px solid var(--line); padding:6px 8px calc(6px + env(safe-area-inset-bottom)); gap:6px; } nav button { flex:1; background:none; border:0; color:var(--dim); padding:8px 2px; } nav button[aria-current=page] { color:var(--ink); background:#264037; }
+#sound { flex:none; }
+</style>
+</head>
+<body>
+<header><div><h1 id="name">Town watch</h1><p class="dim small" id="facts">Connecting...</p></div><button id="sound" aria-pressed="false">Voices off</button></header>
+<p id="msg" role="status"></p>
+<main hidden>
+  <div data-p="now">
+    <section id="away" hidden><h2>While you were away</h2><div id="awaylist" class="small"></div></section>
+    <section><div class="row"><button id="m-home">Town</button><button id="m-rival">Ravenhold</button></div><div id="box"><canvas id="land" width="192" height="192"></canvas><canvas id="marks"></canvas></div></section>
+    <section><h2 id="b-name"></h2><div class="bar"><span id="b-bar"></span></div><p class="dim small" id="stock"></p></section>
+    <section id="r-box"><h2 id="r-title"></h2><p id="r-text" class="small"></p></section>
+  </div>
+  <div data-p="talk" hidden><section><h2>Speak as a voice from above</h2><div class="grid" style="grid-template-columns:1fr"><select id="to" aria-label="Speak to"></select><input id="text" maxlength="200" placeholder="Your message" aria-label="Message"><button id="say">Speak</button></div></section><section id="feed" class="small"></section></div>
+  <div data-p="people" hidden><section id="c-list"></section></div>
+  <div data-p="fate" hidden>
+    <section><h2>Tempt fate</h2><div class="grid"><button data-a="fate" data-v="raid">Send raiders</button><button data-a="fate" data-v="festival">Hold a festival</button><button data-a="fate" data-v="storm">Bring a storm</button><button data-a="fate" data-v="clear">Clear the sky</button><button data-a="election">Call an election</button></div></section>
+    <section id="f-realm"><h2>Between the towns</h2><div class="grid"><button data-a="realm" data-v="quarrel">Spread a rumour</button><button data-a="realm" data-v="war">Start a war</button><button data-a="realm" data-v="peace">Make peace</button></div></section>
+    <section id="paper"><h2 id="p-head">No newspaper yet</h2><p id="p-body" class="small"></p></section>
+  </div>
+</main>
+<nav hidden><button data-n="now" aria-current="page">Now</button><button data-n="talk">Talk</button><button data-n="people">People</button><button data-n="fate">Fate</button></nav>
+<script>
+const $ = i => document.getElementById(i), el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
+let S = null, feed = [], since = 0, clip = -1, ear = false, which = 'home', strip = 0, first = true, flash = '', dead = false;
+const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
+const post = (u, b) => fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
+const msg = t => { if ($('msg').textContent !== t) $('msg').textContent = t; };
+async function begin() {
+  const key = location.hash.slice(1);
+  if (key) { const r = await post('/pair', { key }).catch(() => null); if (!r) { msg('No connection. Trying again...'); return setTimeout(begin, 4000); } if (!r.ok) { const j = await r.json(); dead = true; $('facts').textContent = ''; return msg(j.error); } history.replaceState(null, '', '/'); }
+  poll(); map();
+}
+async function poll() {
+  if (!document.hidden) try {
+    const r = await fetch(`/live?since=${since}&clip=${Math.max(0, clip)}&voice=${ear ? 1 : 0}`);
+    if (r.status === 401) { dead = true; $('facts').textContent = ''; return msg((await r.json()).error); } if (!r.ok) throw 0;
+    const d = await r.json(); S = d.state; since = d.feed.at(-1)?.t || since; feed.push(...d.feed); feed = feed.slice(-200);
+    if (first) { first = false; const last = Number(store.get('seen')) || 0, big = feed.filter(e => e.t > last && ['news', 'court'].includes(e.kind) && !/^(Day \d|Work begins)/.test(e.text)); if (last && Date.now() - last > 60000 && big.length) { $('away').hidden = false; $('awaylist').replaceChildren(...big.slice(-12).reverse().map(row)); } }
+    store.set('seen', Date.now()); for (const c of d.clips) { if (clip >= 0 && ear) queue(c); clip = Math.max(clip, c.id); } if (clip < 0) clip = 0;
+    if (d.paper) { $('p-head').textContent = d.paper.headline; $('p-body').textContent = d.paper.story; } draw(d.feed.length); msg(flash || (S.phase === 'running' ? '' : 'The town is not running right now.'));
+  } catch { msg('Lost the connection to your PC. Trying again...'); }
+  setTimeout(poll, ear ? 2000 : 4000);
+}
+const row = e => { const d = el('div', 'item' + (['news', 'court'].includes(e.kind) ? ' news' : '')); if (e.town) d.append(el('span', 'dim', e.town + ' · ')); if (e.who) d.append(el('b', '', e.who + ' ')); d.append(e.kind === 'thought' ? 'now believes: ' + e.text : e.text); return d; };
+function draw(fresh) {
+  document.querySelector('main').hidden = document.querySelector('nav').hidden = false;
+  const o = S.other, V = which === 'rival' && o ? o : S, m = (S.time / 1000 * 60 + 360) % 1440, r = S.realm; $('name').textContent = S.name; $('facts').textContent = `Day ${S.day}, ${String(Math.floor(m / 60)).padStart(2, 0)}:${String(Math.floor(m % 60)).padStart(2, 0)}. Governor ${S.governor}. ${S.treasury} gold.`;
+  $('m-home').textContent = S.name; $('m-rival').hidden = !o; if (o) $('m-rival').textContent = o.name; $('m-home').disabled = V === S; $('m-rival').disabled = V === o;
+  const a = V.projects.find(p => !p.done); $('b-name').textContent = a ? `Building: ${a.name}, ${a.pct}%` : 'Nothing under construction'; $('b-bar').style.width = (a ? a.pct : 0) + '%'; $('stock').textContent = ['wood', 'stone', 'ore', 'food'].map(k => `${Math.round(V.stock[k])} ${k}`).join(', ') + `. ${V.projects.filter(p => p.done).length} buildings finished.`;
+  $('r-box').hidden = $('f-realm').hidden = !r; if (r) { $('r-title').textContent = r.war ? `War: ${S.name} ${r.war.score.home}, ${o.name} ${r.war.score.rival}` : `${S.name} and ${o.name}: ${r.mood}`; $('r-text').textContent = r.raid ? `${r.raid.by === 'home' ? S.name : o.name} is raiding now.` : r.war ? 'First to 6 wins.' : `${o.name} is ruled by ${o.governor}.`; }
+  document.querySelectorAll('[data-a],#say').forEach(b => b.disabled = S.phase !== 'running' || (b.dataset.a === 'realm' && b.dataset.v !== 'peace' && !!r?.war));
+  const to = $('to'), k = S.citizens.map(c => c.name).join(); if (to.dataset.k !== k) { const v = to.value; to.dataset.k = k; to.replaceChildren(new Option('Everyone', ''), ...S.citizens.map(c => new Option('To ' + c.name, c.name))); to.value = v || ''; }
+  if (fresh) $('feed').replaceChildren(...feed.filter(e => !['system', 'work'].includes(e.kind)).slice(-60).reverse().map(row));
+  $('c-list').replaceChildren(...V.citizens.map(c => { const d = el('div', 'item'), i = el('i'); i.style.background = c.color; d.append(i, el('b', '', c.name + (c.name === V.governor ? (V === S ? ' (Governor)' : ' (Ruler)') : '')), el('span', 'dim small', c.gold + 'g'), el('small', '', `${c.role}, ${c.age}. ${c.doing}${c.why ? ': "' + c.why + '"' : ''}`)); return d; }));
+  $('sound').textContent = !ear ? 'Voices off' : S.voice === 'loading' ? 'Loading...' : S.voice === 'ready' ? 'Voices on' : 'No voices'; marks(V);
+}
+function marks(V) {
+  const c = $('marks'), q = devicePixelRatio || 1, w = c.clientWidth; if (!w || !V.center) return; c.width = c.height = w * q; const g = c.getContext('2d'); g.scale(q, q); const k = w / 192, X = x => (x - V.center.x + 96) * k, Z = z => (z - V.center.z + 96) * k;
+  g.font = '600 11px system-ui'; g.textAlign = 'center'; const mine = new Set(V.citizens.map(c => c.name));
+  for (const p of [...S.citizens, ...(S.other?.citizens || []), ...S.players.map(p => ({ ...p, online: true, color: '#fff', player: 1 }))]) { if (!p.online || p.x == null) continue; const x = X(p.x), y = Z(p.z); if (x < 0 || y < 0 || x > w || y > w) continue; g.beginPath(); g.arc(x, y, p.age < 16 ? 3.5 : 5, 0, 7); g.fillStyle = p.color; g.fill(); g.lineWidth = 2; g.strokeStyle = p.player ? '#f0b94a' : mine.has(p.name) ? '#fff' : '#ff5a4a'; g.stroke(); if (p.player) { g.fillStyle = '#fff'; g.fillText(p.name, x, y - 9); } }
+}
+const land = $('land').getContext('2d');
+async function map() {
+  if (dead) return; let wait = 4000;
+  if (!document.hidden && S?.phase === 'running' && !document.querySelector('[data-p=now]').hidden) try { const r = await (await fetch(`/map?strip=${strip}&town=${which}`)).json(); if (r?.rgb && r.town === which) { const b = Uint8Array.from(atob(r.rgb), c => c.charCodeAt(0)), im = land.createImageData(192, 24); for (let i = 0; i < 4608; i++) { im.data.set(b.subarray(i * 3, i * 3 + 3), i * 4); im.data[i * 4 + 3] = b[i * 3] + b[i * 3 + 1] + b[i * 3 + 2] ? 255 : 0; } land.putImageData(im, 0, r.strip * 24); strip = (strip + 1) % 8; pass++; wait = pass < 8 ? 100 : 4000; } } catch { /* next time */ }
+  setTimeout(map, S ? wait : 500);
+}
+let pass = 0; const town = t => { which = t; strip = pass = 0; land.clearRect(0, 0, 192, 192); draw(true); }; $('m-home').onclick = () => town('home'); $('m-rival').onclick = () => town('rival');
+// One audio element, unlocked by the tap on the button, plays everything: phones refuse anything else.
+const A = new Audio(), lines = []; let busy = false; const next = () => { if (!lines.length || !ear) { busy = false; return; } busy = true; A.src = '/voice/' + lines.shift().id; A.play().catch(next); }; A.onended = next; A.onerror = () => { if (busy) next(); };
+const queue = c => { if (lines.length > 2) lines.shift(); lines.push(c); if (!busy) next(); };
+$('sound').onclick = () => { ear = !ear; $('sound').setAttribute('aria-pressed', ear); if (ear) { A.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA='; A.play().catch(() => {}); if (S && S.voice !== 'ready') { flash = 'Turn voices on once in the dashboard on your PC, then they work here too.'; msg(flash); setTimeout(() => { flash = ''; }, 8000); } } else { lines.length = 0; A.pause(); busy = false; } if (S) draw(); };
+document.querySelector('nav').onclick = e => { const n = e.target.dataset.n; if (!n) return; document.querySelectorAll('[data-p]').forEach(p => p.hidden = p.dataset.p !== n); document.querySelectorAll('nav button').forEach(b => b.dataset.n === n ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')); scrollTo(0, 0); draw(true); };
+async function act(b) { const r = await post('/do', b).catch(() => null), j = r ? await r.json().catch(() => ({})) : { error: 'No connection.' }; if (!r?.ok) { flash = j.error || 'That did not work.'; msg(flash); setTimeout(() => { flash = ''; }, 6000); return false; } return true; }
+document.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => { b.disabled = true; const v = b.dataset.v; if (await act({ action: b.dataset.a, ...(b.dataset.a === 'fate' ? { kind: v } : v ? { do: v } : {}) })) { flash = 'Done.'; msg(flash); setTimeout(() => { flash = ''; }, 3000); } b.disabled = false; });
+$('say').onclick = async () => { if (await act({ action: 'speak', text: $('text').value, to: $('to').value })) $('text').value = ''; };
+begin();
+</script>
+</body>
+</html>

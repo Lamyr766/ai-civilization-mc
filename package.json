@@ -1,10 +1,24 @@
 {
   "name": "ai-civilization-mc",
-  "version": "3.0.0",
+  "version": "4.0.0",
   "private": true,
   "description": "An autonomous AI town inside Minecraft",
   "main": "app/main.js",
-  "scripts": { "start": "node app/main.js", "test": "node --test", "build-plugin": "node build-plugin.js" },
-  "engines": { "node": ">=22" },
-  "dependencies": { "mineflayer": "4.39.1", "mineflayer-pathfinder": "2.4.5" }
+  "scripts": {
+    "start": "node app/main.js",
+    "test": "node --test",
+    "build-plugin": "node build-plugin.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "mineflayer": "4.39.1",
+    "mineflayer-pathfinder": "2.4.5",
+    "qrcode": "1.5.4",
+    "unbzip2-stream": "1.4.3"
+  },
+  "optionalDependencies": {
+    "sherpa-onnx-node": "1.13.8"
+  }
 }

@@ -24,13 +24,14 @@ async function download(url, file, note) {
   const total = Number(r.headers.get('content-length')); let got = 0, last = -1;
   await pipeline(Readable.fromWeb(r.body), async function* (src) { for await (const c of src) { got += c.length; const p = total ? Math.floor(got / total * 20) * 5 : 0; if (p !== last) { last = p; note(`${p}%`); } yield c; } }, fs.createWriteStream(file));
 }
+const untar = (f, to) => run(win ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar', ['-xf', f, '-C', to]);
 async function installJava(log) {
   const o = win ? 'windows' : process.platform === 'darwin' ? 'mac' : 'linux', arch = os.arch() === 'arm64' ? 'aarch64' : 'x64', f = path.join(os.tmpdir(), 'aiciv-java' + (win ? '.zip' : '.tar.gz'));
   log('Downloading Java 21...');
   await download(`https://api.adoptium.net/v3/binary/latest/21/ga/${o}/${arch}/jre/hotspot/normal/eclipse`, f, p => log(`Java ${p}`));
   fs.mkdirSync(RUNTIME, { recursive: true });
   // Windows 10 and 11 ship a tar that also opens zip files.
-  await run(win ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar', ['-xf', f, '-C', RUNTIME]);
+  await untar(f, RUNTIME);
   fs.rmSync(f, { force: true }); log('Java is ready.');
 }
 
@@ -74,4 +75,4 @@ async function ensureAI(log) {
     log('Model is ready.');
   }
 }
-module.exports = { findJava, installJava, ensureAI, aiModels, hasModel, stopAI: () => { try { ollamaChild?.kill(); } catch { /* gone */ } } };
+module.exports = { win, RUNTIME, run, download, untar, findJava, installJava, ensureAI, aiModels, hasModel, stopAI: () => { try { ollamaChild?.kill(); } catch { /* gone */ } } };

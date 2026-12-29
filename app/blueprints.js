@@ -30,7 +30,18 @@ class Plan {
 }
 const wools = { '#4fc3f7': 'light_blue', '#90a4ae': 'light_gray', '#ab47bc': 'purple', '#ffb300': 'orange', '#e53935': 'red', '#6d4c41': 'brown', '#ffee58': 'yellow', '#37474f': 'black', '#7cb342': 'lime', '#ec407a': 'pink' };
 
+/** Closest wool to any colour, since children's colours are mixed from their parents'. */
+function wool(hex) {
+  if (wools[hex]) return wools[hex]; if (!hex) return 'white';
+  const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)), a = rgb(hex);
+  return Object.entries(wools).map(([h, w]) => [w, rgb(h).reduce((n, v, i) => n + (v - a[i]) ** 2, 0)]).sort((x, y) => x[1] - y[1])[0][0];
+}
 const TYPES = {
+  memorial: { label: 'Memorial garden', make() {
+    const p = new Plan().walls(-6, 1, -6, 6, 1, 6, 'oak_leaves[persistent=true]').box(-1, 1, 6, 1, 1, 6, null).box(-1, 0, 5, 1, 0, 7, 'gravel');
+    for (const x of [-6, 6]) for (const z of [-6, 6]) p.set(x, 1, z, 'polished_andesite').set(x, 2, z, 'lantern');
+    return p;
+  } },
   plaza: { label: 'Town plaza', make() {
     const p = new Plan();
     for (let x = -7; x <= 7; x++) for (let z = -7; z <= 7; z++) p.set(x, 0, z, (x * 7 + z * 13) % 5 === 0 ? 'mossy_stone_bricks' : (x + z) % 3 ? 'stone_bricks' : 'polished_andesite');
@@ -110,7 +121,7 @@ const TYPES = {
     return p.posts(-4, 2, -4, 4, 2, 4, 'lantern');
   } },
   home: { label: 'House', make(color) {
-    const c = wools[color] || 'white', p = new Plan().box(-3, 0, -3, 3, 0, 3, 'oak_planks').walls(-3, 1, -3, 3, 1, 3, 'cobblestone').walls(-3, 2, -3, 3, 3, 3, 'birch_planks').posts(-3, 1, -3, 3, 3, 3, 'oak_log');
+    const c = wool(color), p = new Plan().box(-3, 0, -3, 3, 0, 3, 'oak_planks').walls(-3, 1, -3, 3, 1, 3, 'cobblestone').walls(-3, 2, -3, 3, 3, 3, 'birch_planks').posts(-3, 1, -3, 3, 3, 3, 'oak_log');
     p.set(0, 1, 3, null).set(0, 2, 3, null).roof(-4, 4, -4, 4, 4, 'spruce', 'birch_planks').box(-1, 1, -1, 1, 1, 1, c + '_carpet');
     for (const x of [-3, 3]) p.set(x, 2, 0, 'glass_pane');
     p.set(-2, 1, -2, `${c}_bed[part=foot,facing=east]`).set(-1, 1, -2, `${c}_bed[part=head,facing=east]`).set(2, 1, -2, 'barrel[facing=up]').set(2, 2, -2, 'lantern');
@@ -120,23 +131,29 @@ const TYPES = {
 
 /** Which stockpile a block is paid from. Crops, soil and water cost nothing. */
 function cost(b) {
-  if (/water|farmland|wheat|dirt/.test(b)) return null;
+  if (/water|farmland|wheat|dirt|leaves|gravel/.test(b)) return null;
   if (/lantern|torch|glass|iron|gold|bars|cauldron/.test(b)) return 'ore';
   if (/oak|spruce|birch|log|planks|barrel|wool|carpet|bed|hay|book|lectern|ladder|compost|crafting|jukebox/.test(b)) return 'wood';
   return 'stone';
 }
 const cache = new Map();
-function blueprint(type, color) {
-  const k = type + (color || '');
-  if (!cache.has(k)) cache.set(k, TYPES[type].make(color).done());
+// The other town builds the same shapes in dark stone and timber.
+const RAVEN = [['mossy_stone_bricks', 'cracked_deepslate_bricks'], ['chiseled_stone_bricks', 'chiseled_deepslate'], ['stone_brick_', 'deepslate_brick_'], ['stone_bricks', 'deepslate_bricks'], ['cobblestone', 'cobbled_deepslate'], ['polished_andesite', 'polished_blackstone'], ['white_terracotta', 'gray_terracotta'], ['birch_planks', 'spruce_planks'], ['dark_oak_stairs', 'deepslate_tile_stairs'], ['dark_oak_slab', 'deepslate_tile_slab'], ['spruce_stairs', 'dark_oak_stairs'], ['bricks', 'polished_blackstone_bricks']];
+function restyle(b) { for (const [from, to] of RAVEN) if (from === 'bricks' ? b === 'bricks' : b.startsWith(from)) return to + b.slice(from.length); return b; }
+function blueprint(type, color, style) {
+  const k = `${type}${color || ''}${style || ''}`;
+  if (!cache.has(k)) { const b = TYPES[type].make(color).done(); cache.set(k, style === 'raven' ? b.map(([x, y, z, m]) => [x, y, z, restyle(m)]) : b); }
   return cache.get(k);
 }
 function bill(type, color) { const t = { wood: 0, stone: 0, ore: 0 }; for (const b of blueprint(type, color)) { const c = cost(b[3]); if (c) t[c]++; } return t; }
 
 // Fixed plots on a grid around the plaza, so buildings can never overlap.
 const GRID = 19;
-const SLOTS = { storehouse: [0, -1], farm: [1, 0], jail: [-1, -1], hall: [0, 1], market: [-1, 0], tavern: [1, 1], watchtower: [1, -1], library: [-1, 1], monument: [0, -2] };
+const SLOTS = { storehouse: [0, -1], farm: [1, 0], jail: [-1, -1], hall: [0, 1], market: [-1, 0], tavern: [1, 1], watchtower: [1, -1], library: [-1, 1], monument: [0, -2], memorial: [2, -2] };
 const HOMES = [[-1, 2], [0, 2], [1, 2], [2, 1], [2, 0], [2, -1], [1, -2], [-1, -2], [-2, 0], [-2, 1]];
 const ORDER = ['storehouse', 'farm', 'home', 'hall', 'home', 'home', 'tavern', 'home', 'market', 'home', 'watchtower', 'home', 'home', 'library', 'home', 'home', 'home', 'monument'];
+const RAVEN_ORDER = ['storehouse', 'farm', 'home', 'watchtower', 'home', 'market', 'home', 'hall', 'home', 'home', 'tavern', 'home', 'home', 'monument'];
+// Fifteen graves fit; after that the oldest stone makes room.
+const graveSpot = i => ({ x: -4 + (i % 5) * 2, z: -4 + Math.floor((i % 15) / 5) * 3 });
 const TOWN_RADIUS = 50;
-module.exports = { TYPES, blueprint, bill, cost, SLOTS, HOMES, ORDER, GRID, TOWN_RADIUS };
+module.exports = { RAVEN_ORDER, graveSpot, wool, TYPES, blueprint, bill, cost, SLOTS, HOMES, ORDER, GRID, TOWN_RADIUS };

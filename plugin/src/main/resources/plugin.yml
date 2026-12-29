@@ -1,5 +1,5 @@
 name: AIGovernor
-version: 3.0.0
+version: 4.0.0
 main: com.aigovernor.AIGovernor
 api-version: '1.21'
 description: The in-game hands and eyes of the AI Civilization brain
@@ -25,5 +25,8 @@ commands:
   tax: {description: Governor only - set the tax rate, usage: "/tax <0-30>"}
   project: {description: Governor only - choose the next building, usage: "/project <type>"}
   pardon: {description: Governor only - free a prisoner, usage: "/pardon <name>"}
+  realm: {description: News of the two towns, aliases: [rival]}
+  envoy: {description: Governor only - deal with the other town, usage: "/envoy <gift|trade|spy|insult|war|peace>"}
+  family: {description: Someone's family, usage: "/family <citizen>"}
   register: {description: Create your password, usage: "/register <password>"}
   login: {description: Log in, usage: "/login <password>"}

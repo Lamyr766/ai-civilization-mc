@@ -1,5 +1,17 @@
 # Changelog
 
+## [v4.0.0]
+
+### Added
+- Ravenhold, a second town with its own people, economy and ruler. Trade caravans, spies, raids and war
+- Families: marriage, children who grow, apprentices, old age, inheritance and a memorial garden
+- A voice for every citizen, in English and French, made on your PC
+- Phone view with a secret code, on Wi-Fi or away from home
+- `/realm`, `/envoy` and `/family`, and the town can be named
+
+### Changed
+- Version 3 towns carry over with their buildings, gold and memories
+
 ## [v3.0.0]
 
 Rebuilt as one app, joining the launcher from v2.1 with the town systems from the `master` branch.

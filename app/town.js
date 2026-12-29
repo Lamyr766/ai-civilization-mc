@@ -1,7 +1,7 @@
 // The town's memory and rules. This file never talks to the AI for facts: the AI makes choices, the numbers live here.
 const path = require('path'), fs = require('fs'), { EventEmitter } = require('events');
 const { DATA, readJSON, writeJSON, config } = require('./config');
-const { CITIZENS } = require('./people');
+const { HOME_FOUNDERS } = require('./people');
 const BP = require('./blueprints');
 
 const LAWS = {
@@ -27,18 +27,32 @@ const low = s => String(s).toLowerCase();
 const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 
 class Town extends EventEmitter {
-  constructor(bridge) {
+  constructor(bridge, { id = 'home', founders = HOME_FOUNDERS.slice(0, config.citizens), leader, name } = {}) {
     super(); this.setMaxListeners(50);
-    this.bridge = bridge; this.file = path.join(DATA, 'town.json');
-    this.state = readJSON(this.file) || this.fresh(null);
+    this.id = id; this.main = id === 'home'; this.style = this.main ? undefined : 'raven'; this.founders = founders; this.leader = leader || founders[0].name; this.fixedName = name;
+    this.bridge = bridge; this.file = path.join(DATA, this.main ? 'town.json' : `${id}.json`);
+    this.state = this.upgrade(readJSON(this.file)) || this.fresh(null);
     this.online = new Map(); this.time = 1000; this.storm = false; this.raidUntil = 0; this.dirty = false;
     this.ready = false;
     this.saver = setInterval(() => this.save(), 10000); this.saver.unref();
   }
+  get name() { return this.fixedName || config.townName; }
+  get roster() { return this.state.roster; }
+  member(name) { const k = low(name || ''); return this.state.roster.find(c => low(c.name) === k) || null; }
+  everyone() { return [...this.state.roster, ...(this.state.ancestors || []), ...Object.values(this.state.people), ...(this.realm ? this.realm.other(this.id).town.roster : [])].map(c => c.name); }
+  settlers() { return this.founders.map((f, i) => ({ ...f, traits: [...f.traits], work: { ...f.work }, age: 19 + (i * 7) % 18, lifespan: 71 + (i * 11) % 19 })); }
+  /** Saves from version 3 keep their town: the same ten people become its founding generation. */
+  upgrade(s) {
+    if (!s || s.version >= 4) return s;
+    s.roster = this.settlers(); s.ancestors = [];
+    for (const p of s.projects) if (p.type === 'home') { const f = HOME_FOUNDERS[p.home]; p.owner = f.name; p.color = f.color; }
+    for (const f of s.roster) s.people[low(f.name)] ||= { name: f.name, citizen: true, gold: 100, rep: 60, crimes: 0, given: 0 };
+    s.version = 4; return s;
+  }
   fresh(worldId) {
-    const people = {};
-    for (const c of CITIZENS) people[low(c.name)] = { name: c.name, citizen: true, gold: 100, rep: 60, crimes: 0, given: 0 };
-    return { version: 3, worldId, center: null, day: 1, day0: null, governor: 'PixelPete', termDay: 1, treasury: 800, tax: 5, stock: { wood: 300, stone: 200, ore: 60, food: 60 },
+    const people = {}, roster = this.settlers();
+    for (const c of roster) people[low(c.name)] = { name: c.name, citizen: true, gold: 100, rep: 60, crimes: 0, given: 0 };
+    return { version: 4, roster, ancestors: [], worldId, center: null, day: 1, day0: null, governor: this.leader, termDay: 1, treasury: 800, tax: 5, stock: this.main ? { wood: 300, stone: 200, ore: 60, food: 60 } : { wood: 600, stone: 400, ore: 90, food: 60 },
       laws: ['no_violence', 'no_vandalism'], projects: [], people, rel: {}, minds: {}, jobs: [], jobSeq: 0, election: null, runners: [], log: [], gazette: [], wish: null, decree: '' };
   }
   save(force) {
@@ -49,8 +63,8 @@ class Town extends EventEmitter {
   touch() { this.dirty = true; }
 
   // ---- records ----
-  feed(kind, text, who) { const e = { t: Date.now(), day: this.state.day, kind, text, who }; this.state.log.push(e); if (this.state.log.length > 400) this.state.log.splice(0, 100); this.touch(); this.emit('feed', e); }
-  news(text, imp = 4) { this.feed('news', text); this.bridge.do('announce', { text }); for (const c of CITIZENS) this.remember(c.name, text, imp); }
+  feed(kind, text, who) { const e = { t: Date.now(), day: this.state.day, kind, text, who, ...(!this.main && { town: this.name }) }; this.state.log.push(e); if (this.state.log.length > 400) this.state.log.splice(0, 100); this.touch(); this.emit('feed', e); }
+  news(text, imp = 4) { this.feed('news', text); if (this.main) this.bridge.do('announce', { text }); for (const c of this.roster) this.remember(c.name, text, imp); }
   person(name) {
     const k = low(name);
     if (!Object.hasOwn(this.state.people, k)) { this.state.people[k] = { name, citizen: false, gold: 100, rep: 50, crimes: 0, given: 0 }; this.touch(); }
@@ -81,41 +95,48 @@ class Town extends EventEmitter {
   }
 
   // ---- starting up and reconnecting ----
-  async begin(worldId) {
+  async begin(worldId, near) {
     this.ready = false;
     const b = this.bridge;
     if (this.state.worldId && this.state.worldId !== worldId) {
-      fs.copyFileSync(this.file, path.join(DATA, `town-old-${Date.now()}.json`));
+      fs.copyFileSync(this.file, path.join(DATA, `${this.id}-old-${Date.now()}.json`));
       this.state = this.fresh(worldId); this.feed('system', 'New world found, so a new town begins. The old town was archived.');
     }
     this.state.worldId = worldId;
-    await b.op('setup', { citizens: CITIZENS.map(c => ({ name: c.name, color: c.color })), internetMode: config.internetMode, completions: this.completions() });
-    if (!this.state.center) await this.found();
+    if (!this.state.center) await this.found(near);
     const c = this.state.center;
-    await b.op('town', { ...c, radius: BP.TOWN_RADIUS });
-    let first = true;
+    await b.op('town', { ...c, radius: BP.TOWN_RADIUS, town: this.id });
+    let first = this.main;
     for (const p of this.state.projects) { const bl = this.absolute(p).slice(0, p.placed).map(x => x.slice(0, 3)); await b.op('structures', { blocks: bl, ...(first && { reset: true }) }); first = false; }
+    if (this.main) await b.op('structures', { blocks: this.graveBlocks() });
     for (const p of Object.values(this.state.people)) if (p.jailUntil > Date.now()) this.holdPrisoner(p.name);
-    const day = await b.op('status'); this.clock(day);
+    this.clock(await b.op('status'));
     this.ready = true; this.save(true); this.emit('ready');
   }
-  async found() {
+  graveBlocks() { const m = this.state.projects.find(p => p.type === 'memorial'); return m ? this.state.ancestors.slice(-15).flatMap((_, i) => { const g = BP.graveSpot(i); return [[m.x + g.x, m.y + 1, m.z + g.z], [m.x + g.x, m.y + 1, m.z + g.z + 1]]; }) : []; }
+  async found(near) {
     this.feed('system', 'Looking for good land...');
-    const s = await this.bridge.op('findTown', {}, 180000);
+    const s = await this.bridge.op('findTown', near || {}, 180000);
     this.state.center = { x: s.x, y: 0, z: s.z };
     for (const type of ['plaza', 'jail']) {
-      const p = await this.plan(type);
+      const p = await this.instant(type);
       if (type === 'plaza') this.state.center.y = p.y;
-      const all = this.absolute(p);
-      for (let i = 0; i < all.length; i += 300) await this.bridge.op('place', { blocks: all.slice(i, i + 300) });
-      p.placed = all.length; p.done = true;
     }
     this.save(true);
     this.feed('news', `The town was founded at ${s.x}, ${s.z}.`);
   }
+  async instant(type) { // raised by the town itself, not by builders
+    const p = await this.plan(type), all = this.absolute(p);
+    for (let i = 0; i < all.length; i += 300) await this.bridge.op('place', { blocks: all.slice(i, i + 300) });
+    p.placed = all.length; p.done = true; this.touch(); return p;
+  }
+  async bury(a, i) {
+    const m = this.state.projects.find(p => p.type === 'memorial' && p.done) || (this.state.projects.some(p => p.type === 'memorial') ? null : await this.instant('memorial')); if (!m) return;
+    const g = BP.graveSpot(i); await this.bridge.op('grave', { x: m.x + g.x, y: m.y + 1, z: m.z + g.z, lines: [a.name, a.role, `aged ${a.age}`, `day ${a.day}`] });
+  }
   completions() {
-    const names = CITIZENS.map(c => c.name);
-    return { visit: names, pay: names, buy: Object.keys(SHOP), enact: Object.keys(LAWS), repeal: Object.keys(LAWS), project: Object.keys(BP.SLOTS).concat('home'), vote: names, deliver: ['1', '2', '3'] };
+    const names = [...this.roster, ...(this.realm?.open ? this.realm.rival.roster : [])].map(c => c.name);
+    return { visit: names, pay: names, buy: Object.keys(SHOP), enact: Object.keys(LAWS), repeal: Object.keys(LAWS), project: Object.keys(BP.SLOTS).concat('home'), vote: this.roster.map(c => c.name), family: names, envoy: ['gift', 'trade', 'spy', 'insult', 'war', 'peace'], deliver: ['1', '2', '3'] };
   }
   clock(s) {
     this.time = s.time; this.storm = s.storm; this.tps = s.tps;
@@ -130,12 +151,16 @@ class Town extends EventEmitter {
 
   // ---- building ----
   slot(p) { const [gx, gz] = p.type === 'plaza' ? [0, 0] : p.type === 'home' ? BP.HOMES[p.home] : BP.SLOTS[p.type]; return { x: this.state.center.x + gx * BP.GRID, z: this.state.center.z + gz * BP.GRID }; }
-  color(p) { return p.type === 'home' ? CITIZENS[p.home].color : undefined; }
-  label(p) { return p.type === 'home' ? `${CITIZENS[p.home].name}'s house` : BP.TYPES[p.type].label; }
-  absolute(p) { return BP.blueprint(p.type, this.color(p)).map(([x, y, z, b]) => [p.x + x, p.y + y, p.z + z, b]); }
+  color(p) { return p.color; }
+  size(p) { return BP.blueprint(p.type, p.color, this.style).length; }
+  homeless() { const own = n => this.state.projects.some(p => p.type === 'home' && p.owner === n); return this.roster.filter(c => c.age >= 16 && !own(c.name) && !(c.spouse && own(c.spouse))); }
+  settleHomes() { for (const p of this.state.projects) if (p.type === 'home' && !this.member(p.owner)) p.owner = this.homeless()[0]?.name || null; }
+  homeOf(c) { const homes = this.state.projects.filter(p => p.type === 'home' && p.done); for (const n of [c.name, c.spouse, ...(c.age < 25 && c.parents || [])]) { const h = n && homes.find(p => p.owner === n); if (h) return h; } return null; }
+  label(p) { return p.type === 'home' ? p.owner ? `${p.owner}'s house` : 'Empty house' : BP.TYPES[p.type].label; }
+  absolute(p) { return BP.blueprint(p.type, p.color, this.style).map(([x, y, z, b]) => [p.x + x, p.y + y, p.z + z, b]); }
   async plan(type) {
     const p = { type, placed: 0, done: false, repairs: [] };
-    if (type === 'home') { p.home = CITIZENS.findIndex((_, i) => !this.state.projects.some(q => q.type === 'home' && q.home === i)); if (p.home < 0) throw new Error('no homes left'); }
+    if (type === 'home') { const who = this.homeless()[0]; p.home = BP.HOMES.findIndex((_, i) => !this.state.projects.some(q => q.type === 'home' && q.home === i)); if (p.home < 0 || !who) throw new Error('no homes needed'); p.owner = who.name; p.color = who.color; }
     Object.assign(p, this.slot(p));
     p.y = await this.bridge.op('prepare', { x: p.x, z: p.z, r: type === 'plaza' ? 8 : 7 }, 60000);
     this.state.projects.push(p); this.touch();
@@ -150,14 +175,14 @@ class Town extends EventEmitter {
   get active() { return this.state.projects.find(p => !p.done); }
   options() { // buildings that can still be started
     const have = t => this.state.projects.filter(p => p.type === t).length;
-    return [...Object.keys(BP.SLOTS), 'home'].filter(t => t === 'home' ? have('home') < CITIZENS.length : !have(t));
+    return [...Object.keys(BP.SLOTS), 'home'].filter(t => t === 'home' ? have('home') < BP.HOMES.length && this.homeless().length > 0 : t !== 'memorial' && !have(t));
   }
   async nextProject() {
     if (this.active || this.planning) return this.active;
     const open = this.options(); if (!open.length) return null;
     let type = open.includes(this.state.wish) ? this.state.wish : null;
     if (!type || !this.state.projects.some(p => p.type === 'storehouse')) {
-      const n = {}; type = BP.ORDER.find(t => { n[t] = (n[t] || 0) + 1; return this.state.projects.filter(p => p.type === t).length < n[t]; }) || open[0];
+      const n = {}; type = (this.main ? BP.ORDER : BP.RAVEN_ORDER).find(t => { n[t] = (n[t] || 0) + 1; return open.includes(t) && this.state.projects.filter(p => p.type === t).length < n[t]; }) || open[0];
     }
     this.planning = true;
     try { this.state.wish = null; const p = await this.plan(type); this.news(`Work begins on ${this.label(p)}.`); return p; }
@@ -180,9 +205,9 @@ class Town extends EventEmitter {
     return out.length ? { p, blocks: out } : null;
   }
   finish(p, by) {
-    if (p.done || p.placed < BP.blueprint(p.type, this.color(p)).length) return;
+    if (p.done || p.placed < this.size(p)) return;
     p.done = true; this.short = null;
-    this.news(`${this.label(p)} is finished! ${by} laid the last block.`, 6); this.rep(by, 3); this.bridge.do('event', { kind: 'festival' });
+    this.news(`${this.label(p)} is finished! ${by} laid the last block.`, 6); this.rep(by, 3); this.bridge.do('event', { kind: 'festival', town: this.id });
   }
   async inspect() { // find holes in finished buildings
     for (const p of this.state.projects.filter(p => p.done)) {
@@ -216,14 +241,14 @@ class Town extends EventEmitter {
       const hard = Math.random() * Math.random(), [item, count, gold] = JOBS[Math.floor(hard * JOBS.length)];
       if (this.state.jobs.some(j => j.item === item)) continue;
       const reward = Math.max(10, Math.min(gold, this.state.treasury)); this.state.treasury = Math.max(0, this.state.treasury - reward);
-      const by = CITIZENS[Math.floor(Math.random() * CITIZENS.length)].name;
+      const by = this.roster[Math.floor(Math.random() * this.roster.length)].name;
       this.state.jobs.push({ id: ++this.state.jobSeq, item, count, reward, by });
     }
     this.touch();
   }
   taxes() {
     let got = 0;
-    for (const p of Object.values(this.state.people)) if (p.gold > 40 && (p.citizen || this.online.has(low(p.name)))) { const t = Math.floor(p.gold * this.state.tax / 100); p.gold -= t; got += t; }
+    for (const p of Object.values(this.state.people)) if (p.gold > 40 && (p.citizen || (this.main && this.online.has(low(p.name))))) { const t = Math.floor(p.gold * this.state.tax / 100); p.gold -= t; got += t; }
     const income = 60 + 25 * this.state.projects.filter(p => p.done).length;
     this.state.treasury += got + income; this.touch();
     return got;

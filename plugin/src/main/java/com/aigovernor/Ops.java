@@ -24,6 +24,7 @@ final class Ops {
     private final Map<UUID, TextDisplay> bubbles = new HashMap<>();
     private final Map<UUID, Long> bubbleEnd = new HashMap<>();
     private final Map<String, Integer> colors = new HashMap<>();
+    private final Map<String, Double> scales = new HashMap<>();
 
     Ops(AIGovernor g) { this.g = g; }
 
@@ -43,14 +44,20 @@ final class Ops {
         World w = world();
         switch (op) {
             case "setup": {
-                g.citizens.clear(); colors.clear();
+                colors.clear(); scales.clear();
+                Set<String> now = new HashSet<>();
                 for (JsonElement e : o.getAsJsonArray("citizens")) {
                     JsonObject c = e.getAsJsonObject();
-                    g.citizens.add(s(c, "name").toLowerCase(Locale.ROOT));
+                    String key = s(c, "name").toLowerCase(Locale.ROOT);
+                    now.add(key);
+                    g.citizens.put(key, s(c, "town"));
+                    scales.put(key, c.get("scale").getAsDouble());
                     colors.put(s(c, "name").toLowerCase(Locale.ROOT), Integer.parseInt(s(c, "color").substring(1), 16));
                 }
+                g.citizens.keySet().retainAll(now);
+                g.getServer().getOnlinePlayers().forEach(this::dress);
                 Path dir = g.getDataFolder().toPath();
-                Files.write(dir.resolve("citizens.txt"), g.citizens);
+                Files.write(dir.resolve("citizens.txt"), now);
                 g.internetMode = o.get("internetMode").getAsBoolean();
                 if (g.internetMode) Files.writeString(dir.resolve("internet-mode"), "on"); else Files.deleteIfExists(dir.resolve("internet-mode"));
                 completions.clear();
@@ -64,12 +71,38 @@ final class Ops {
                 return ok();
             }
             case "expect": g.tickets.put(s(o, "player").toLowerCase(Locale.ROOT), System.currentTimeMillis() + 30000); return ok();
-            case "findTown": return findTown(w);
+            case "findTown": return findTown(w, o);
             case "town": {
-                g.townCenter = new Location(w, i(o, "x") + .5, i(o, "y") + 1, i(o, "z") + .5);
-                g.townRadius = i(o, "radius");
-                g.townSpawn = g.townCenter.clone().add(4, 0, 5);
-                w.setSpawnLocation(g.townSpawn);
+                Location c = new Location(w, i(o, "x") + .5, i(o, "y") + 1, i(o, "z") + .5);
+                Location spawn = c.clone().add(4, 0, 5); // beside the fountain; the exact centre is solid stone
+                g.towns.put(s(o, "town"), new AIGovernor.Town(c, spawn, i(o, "radius")));
+                if (s(o, "town").equals(AIGovernor.HOME)) w.setSpawnLocation(spawn);
+                return ok();
+            }
+            case "forgetTown": g.towns.remove(s(o, "town")); return ok();
+            case "war": {
+                g.war = o.get("on").getAsBoolean();
+                g.foes.clear(); o.getAsJsonArray("foes").forEach(e -> g.foes.add(e.getAsString().toLowerCase(Locale.ROOT)));
+                return ok();
+            }
+            case "walkTo": { // put a traveller on the surface when the trail is impassable
+                Player p = player(o);
+                int x = i(o, "x"), z = i(o, "z");
+                p.leaveVehicle();
+                return new JsonPrimitive(p.teleport(new Location(w, x + .5, ground(w, x, z) + 1, z + .5)));
+            }
+            case "grave": {
+                int x = i(o, "x"), y = i(o, "y"), z = i(o, "z");
+                w.getBlockAt(x, y, z).setType(Material.POLISHED_ANDESITE, false);
+                Block b = w.getBlockAt(x, y, z + 1);
+                b.setBlockData(Bukkit.createBlockData("minecraft:oak_wall_sign[facing=south]"), false);
+                if (b.getState() instanceof org.bukkit.block.Sign sg) {
+                    JsonArray l = o.getAsJsonArray("lines");
+                    for (int n = 0; n < Math.min(4, l.size()); n++) sg.getSide(org.bukkit.block.sign.Side.FRONT).setLine(n, plain(l.get(n).getAsString()));
+                    sg.setWaxed(true); sg.update(true, false);
+                }
+                w.getBlockAt(x, y + 1, z).setType(Material.POPPY, false);
+                for (int[] d : new int[][]{{0, 0}, {0, 1}}) g.structures.add(AIGovernor.key(x, y, z + d[1]));
                 return ok();
             }
             case "prepare": return prepare(w, i(o, "x"), i(o, "z"), i(o, "r"));
@@ -102,8 +135,9 @@ final class Ops {
             case "say": { // a citizen or official speaks
                 String name = plain(s(o, "name")), title = o.has("title") ? plain(s(o, "title")) : "", text = plain(s(o, "text"));
                 String c = o.has("color") ? s(o, "color") : "§f";
-                g.getServer().getOnlinePlayers().forEach(p -> { if (!g.isCitizen(p) && !g.locked(p)) p.sendMessage((title.isEmpty() ? "" : "§8[" + c + title + "§8] ") + "§f" + name + "§7: " + text); });
                 Player sp = g.getServer().getPlayerExact(name);
+                int near = o.has("near") ? i(o, "near") : 0; // the other town's chatter only carries so far
+                g.getServer().getOnlinePlayers().forEach(p -> { if (!g.isCitizen(p) && !g.locked(p) && (near == 0 || (sp != null && p.getWorld().equals(sp.getWorld()) && p.getLocation().distance(sp.getLocation()) < near))) p.sendMessage((title.isEmpty() ? "" : "§8[" + c + title + "§8] ") + "§f" + name + "§7: " + text); });
                 if (sp != null && g.isCitizen(sp)) bubble(sp, text);
                 return ok();
             }
@@ -132,7 +166,7 @@ final class Ops {
             case "unjail": {
                 g.jailed.remove(s(o, "player").toLowerCase(Locale.ROOT));
                 Player p = g.getServer().getPlayerExact(s(o, "player"));
-                if (p != null && g.townSpawn != null) p.teleport(g.townSpawn);
+                if (p != null && g.spawnOf(p) != null) p.teleport(g.spawnOf(p));
                 return ok();
             }
             case "give": {
@@ -188,7 +222,7 @@ final class Ops {
                 return r;
             }
             case "sidebar": sidebar(player(o), s(o, "title"), o.getAsJsonArray("lines")); return ok();
-            case "event": return worldEvent(w, s(o, "kind"));
+            case "event": return worldEvent(w, s(o, "kind"), o);
             default: throw new IllegalArgumentException("unknown op " + op);
         }
     }
@@ -196,8 +230,10 @@ final class Ops {
     private static Material material(String n) { Material m = Material.matchMaterial(n); if (m == null || !m.isItem()) throw new IllegalArgumentException("no such item " + n); return m; }
 
     // ---- choosing and shaping land ----
-    private JsonElement findTown(World w) {
-        Location from = w.getSpawnLocation();
+    private JsonElement findTown(World w, JsonObject o) {
+        boolean second = o.has("x"); // a second town keeps its distance from the first
+        Location from = second ? new Location(w, i(o, "x"), 70, i(o, "z")) : w.getSpawnLocation();
+        if (second) return findNeighbour(w, from);
         Biome[] flat = {Biome.PLAINS, Biome.SUNFLOWER_PLAINS, Biome.MEADOW, Biome.SAVANNA};
         Location best = from; double bestScore = -1;
         for (int[] d : new int[][]{{0, 0}, {500, 0}, {-500, 0}, {0, 500}, {0, -500}}) {
@@ -221,6 +257,26 @@ final class Ops {
         JsonObject r = new JsonObject();
         r.addProperty("x", best.getBlockX()); r.addProperty("z", best.getBlockZ()); r.addProperty("score", bestScore);
         return r;
+    }
+
+    private JsonElement findNeighbour(World w, Location from) {
+        double best = -1e9; int bx = from.getBlockX() + 240, bz = from.getBlockZ();
+        for (int dist = 200; dist <= 380; dist += 45) for (int a = 0; a < 24; a++) {
+            int cx = from.getBlockX() + (int) (Math.cos(a * Math.PI / 12) * dist), cz = from.getBlockZ() + (int) (Math.sin(a * Math.PI / 12) * dist);
+            double score = -dist / 20.0;
+            for (int x = -56; x <= 56; x += 16) for (int z = -56; z <= 56; z += 16) score += land(w, cx + x, cz + z);
+            for (int k = 1; k < 12; k++) score += Math.min(0, land(w, from.getBlockX() + (cx - from.getBlockX()) * k / 12, from.getBlockZ() + (cz - from.getBlockZ()) * k / 12)) * 2; // a dry road between them
+            if (score > best) { best = score; bx = cx; bz = cz; }
+        }
+        JsonObject r = new JsonObject();
+        r.addProperty("x", bx); r.addProperty("z", bz); r.addProperty("score", best);
+        return r;
+    }
+    private static double land(World w, int x, int z) {
+        String b = w.vanillaBiomeProvider().getBiome(w, x, 70, z).getKey().getKey();
+        if (b.contains("river") || b.contains("ocean") || b.contains("swamp")) return -4;
+        if (b.contains("peak") || b.contains("windswept") || b.contains("slope")) return -3;
+        return b.contains("plains") || b.contains("meadow") || b.contains("savanna") ? 1.5 : 1;
     }
 
     private static int ground(World w, int x, int z) {
@@ -301,6 +357,8 @@ final class Ops {
             armor[n].setItemMeta(m);
         }
         p.getInventory().setArmorContents(armor);
+        var size = p.getAttribute(org.bukkit.attribute.Attribute.GENERIC_SCALE);
+        if (size != null) size.setBaseValue(scales.getOrDefault(p.getName().toLowerCase(Locale.ROOT), 1.0));
     }
 
     private void bubble(Player p, String text) {
@@ -361,23 +419,26 @@ final class Ops {
         return new JsonPrimitive(Base64.getEncoder().encodeToString(out));
     }
 
-    private JsonElement worldEvent(World w, String kind) {
-        if (g.townCenter == null) throw new IllegalStateException("no town yet");
+    private JsonElement worldEvent(World w, String kind, JsonObject o) {
+        AIGovernor.Town town = g.towns.get(o.has("town") ? s(o, "town") : AIGovernor.HOME);
+        if (town == null) throw new IllegalStateException("no town yet");
+        Location at = town.center();
         Random r = new Random();
         switch (kind) {
             case "raid":
                 for (int n = 0; n < 8; n++) {
-                    double a = r.nextDouble() * Math.PI * 2; int x = g.townCenter.getBlockX() + (int) (Math.cos(a) * 34), z = g.townCenter.getBlockZ() + (int) (Math.sin(a) * 34);
+                    double a = r.nextDouble() * Math.PI * 2; int x = at.getBlockX() + (int) (Math.cos(a) * 34), z = at.getBlockZ() + (int) (Math.sin(a) * 34);
                     Zombie m = w.spawn(new Location(w, x + .5, ground(w, x, z) + 1, z + .5), Zombie.class);
                     m.setShouldBurnInDay(false); m.setPersistent(false); m.setCustomName("§cRaider"); m.setCanPickupItems(false);
                 }
-                w.playSound(g.townCenter, Sound.EVENT_RAID_HORN, 60f, 1f);
+                w.playSound(at, Sound.EVENT_RAID_HORN, 60f, 1f);
                 return ok();
+            case "horn": w.playSound(at, Sound.EVENT_RAID_HORN, 60f, 1f); return ok();
             case "storm": w.setStorm(true); w.setThundering(true); w.setWeatherDuration(3600); w.setThunderDuration(3600); return ok();
             case "clear": w.setStorm(false); w.setThundering(false); return ok();
             case "festival":
                 for (int n = 0; n < 10; n++) {
-                    Location l = g.townCenter.clone().add(new Vector(r.nextInt(21) - 10, 2, r.nextInt(21) - 10));
+                    Location l = at.clone().add(new Vector(r.nextInt(21) - 10, 2, r.nextInt(21) - 10));
                     g.getServer().getScheduler().runTaskLater(g, () -> w.spawn(l, Firework.class, f -> {
                         var m = f.getFireworkMeta(); m.setPower(1);
                         m.addEffect(FireworkEffect.builder().withColor(Color.fromRGB(r.nextInt(0xFFFFFF)), Color.ORANGE).withFade(Color.WHITE).with(FireworkEffect.Type.values()[r.nextInt(5)]).trail(true).build());
