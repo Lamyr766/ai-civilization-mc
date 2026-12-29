@@ -170,7 +170,7 @@ process.on('uncaughtException', e => { console.error('Error:', e?.stack || e); i
   await bridge.listen();
   server.on('error', e => { console.error(e.code === 'EADDRINUSE' ? `The launcher is already open: http://localhost:${PORT}` : e.message); process.exit(1); });
   server.listen(PORT, '127.0.0.1', () => {
-    const url = `http://localhost:${PORT}`; console.log(`\n  AI Civilization v3\n  Dashboard: ${url}\n  Keep this window open. Ctrl+C saves and stops everything.\n`);
+    const url = `http://localhost:${PORT}`; console.log(`\n  AI Civilization v4\n  Dashboard: ${url}\n  Keep this window open. Ctrl+C saves and stops everything.\n`);
     if (!process.argv.includes('--no-browser')) exec(process.platform === 'win32' ? `start "" "${url}"` : process.platform === 'darwin' ? `open ${url}` : `xdg-open ${url}`, () => {});
     if (config.voices) voices.start(); if (config.phone) phone.start().catch(e => note('Phone: ' + e.message));
     if (process.argv.includes('--start')) start();

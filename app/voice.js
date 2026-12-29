@@ -1,6 +1,5 @@
 // A voice for everyone, made on this PC. Uses the processor, so the graphics card stays free for thinking.
 const fs = require('fs'), path = require('path'), os = require('os'), { fork } = require('child_process');
-const { pipeline } = require('stream/promises');
 const { ROOT, config } = require('./config');
 const S = require('./setup');
 const MODELS = {
@@ -20,8 +19,13 @@ class Voices {
     const m = this.model, tbz = path.join(os.tmpdir(), m.dir + '.tar.bz2'), tar = tbz.slice(0, -4), to = path.join(ROOT, 'runtime', 'voices');
     this.log('Downloading voices (80 MB, once)...');
     await S.download(`https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/${m.dir}.tar.bz2`, tbz, p => this.log(`Voices ${p}`));
-    await pipeline(fs.createReadStream(tbz), require('unbzip2-stream')(), fs.createWriteStream(tar)); // older Windows tar can't read bzip2
-    fs.mkdirSync(to, { recursive: true }); await S.untar(tar, to); fs.rmSync(tbz, { force: true }); fs.rmSync(tar, { force: true });
+this.log('Unpacking voices...'); fs.mkdirSync(to, { recursive: true });
+    try { await S.untar(tbz, to); }
+    catch { // some older Windows versions can't open this format, so unpack it in a separate process that can't slow the town
+      await S.run(process.execPath, [path.join(__dirname, 'unpack.js'), tbz, tar], { timeout: 1800000 }); await S.untar(tar, to);
+    }
+    fs.rmSync(tbz, { force: true }); fs.rmSync(tar, { force: true });
+    if (!this.installed) throw new Error('The voices did not unpack correctly.');
   }
   async start() {
     this.stop(); const turn = this.turn = {};
