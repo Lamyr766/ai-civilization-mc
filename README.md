@@ -10,7 +10,7 @@ Two towns of AI citizens live inside Minecraft. They build, trade, vote, fall in
 2. Press **Start the town** in the page that opens. The first start downloads Java, Ollama and the AI model if they're missing.
 3. In Minecraft **1.21.1**, join `localhost`.
 
-Keep the launcher window open. Ctrl+C saves and stops everything.
+Keep the launcher window open while you play. Ctrl+C saves and stops everything. If the launcher closes unexpectedly, the Minecraft server saves the world and closes by itself about a minute later.
 
 ## What happens
 
@@ -63,7 +63,7 @@ LM Studio, Jan and similar programs work too: start their local server and choos
 
 ## Playing with friends
 
-On the same Wi-Fi they join your PC's IP address. **Before sharing the server over the internet, turn on Internet mode in Settings** and restart the town. The server runs without Minecraft's own login check (the bots need that), so without Internet mode anyone could join under a friend's name.
+On the same Wi-Fi they join your PC's IP address. **Before sharing the server over the internet, turn on Internet mode in Settings** and restart the town. The server runs without Minecraft's own login check (the bots need that), so without Internet mode anyone could join under a friend's name. With it on, players have 90 seconds to log in, and after 5 wrong passwords they have to wait before trying again.
 
 Citizens' names are always protected, and nobody, citizens included, has operator rights. To make yourself an operator, type `op YourName` in the launcher window. Only do that at home or with Internet mode on.
 
@@ -72,7 +72,9 @@ Citizens' names are always protected, and nobody, citizens included, has operato
 | | |
 |---|---|
 | "Outdated server" or can't join | Use exactly Minecraft 1.21.1 |
-| Port 25565 is in use | Close any other Minecraft server |
+| The Minecraft port is in use | Close any other Minecraft server. Or close the launcher, set `gamePort` in `data/config.json` to another number such as 25570, and join `localhost:25570` |
+| "Some files are missing" | Extract the whole zip to a folder first, then open LAUNCHER.bat from there |
+| The town's data is damaged | Close the launcher and copy the files from a day in `data/backups` back into `data`. The last 7 days are kept. The Minecraft world isn't included, so copy `server/world*` yourself now and then |
 | Citizens "living by instinct" | The AI isn't answering. Check Settings |
 | Start over | Stop the town, delete the `data` folder and `server/world*`|
 | Upgrading from version 3 | Copy your old `data` folder and `server/world*` into the new version. Your town carries on, and Ravenhold settles nearby |
@@ -91,7 +93,7 @@ Citizens' names are always protected, and nobody, citizens included, has operato
 | `app/citizen.js` | What the bots can do |
 | `plugin/` | The Minecraft side. Rebuild with `npm run build-plugin` (needs a Java 21 JDK) |
 
-`npm test` runs the rule tests. Pushing a tag such as `v4.0.0` builds a release zip.
+`npm test` runs the quick tests. `npm run test:live` runs a real server with a stand-in for the AI and checks the whole town in about 6 minutes (needs Java 21). Pushing a tag such as `v4.0.0` builds a release zip.
 
 ## Voices
 

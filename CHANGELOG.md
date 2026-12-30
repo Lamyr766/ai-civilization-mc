@@ -1,5 +1,32 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Dashboard: start-up steps with progress, a "Happening now" strip and jobs for players
+- Phone: a "Happening now" card
+- Daily copies of the town's data in `data/backups`, kept for 7 days
+- `npm run test:live`, which checks the whole town on a real server
+
+### Changed
+- Citizens get lost and stuck less, stop hunting when there's enough meat, and defend themselves
+- Citizens follow a conversation better, repeat themselves less and answer players before doing background work
+- Founding a town no longer freezes the server for seconds
+- Stopping a running town, starting a war and making a new phone code now ask first
+
+### Fixed
+- Citizens drowning, suffocating in hillsides and jumping off cliffs
+- Gold appearing from nothing in the shop, jobs and inheritance
+- Buildings, jobs, caravans and spies that could stay stuck forever
+- Elections, trials and jail sentences that went wrong when someone died, left or restarted
+- Renamed items could be handed in for a job again and again
+- Password guessing, and strangers entering as a citizen
+- Water, pistons and buckets damaging town buildings
+- The server being killed before it saved when the launcher closed
+- `gamePort` in the settings file being ignored
+- Stop being ignored during start-up and downloads, and broken downloads counting as finished
+- Wrong phone codes locking out the owner
+
 ## [v4.0.0]
 
 ### Added
