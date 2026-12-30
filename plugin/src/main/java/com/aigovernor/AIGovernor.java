@@ -65,6 +65,8 @@ public final class AIGovernor extends JavaPlugin {
             () -> getServer().getScheduler().runTask(this, this::announceReady),
             this::brainLost);
         bridge.start();
+        // The launcher may die while the server is still starting, before there is any link to lose.
+        getServer().getScheduler().runTaskLater(this, () -> { if (losses == 0 && !bridge.isUp()) { getLogger().warning("The launcher never came. Closing."); getServer().shutdown(); } }, 120 * 20L);
     }
 
     @Override public void onDisable() { if (bridge != null) bridge.stop(); if (ops != null) ops.cleanup(); }
