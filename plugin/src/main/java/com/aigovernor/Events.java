@@ -155,18 +155,39 @@ final class Events implements Listener {
     }
     @EventHandler(ignoreCancelled = true) public void placed(BlockPlaceEvent e) {
         if (held(e.getPlayer())) { e.setCancelled(true); return; }
+        if (structure(e.getBlock()) && !g.isCitizen(e.getPlayer())) {
+            Material was = e.getBlockReplacedState().getType();
+            if (was == Material.WATER || was.isSolid()) { e.setCancelled(true); return; } // filling in the fountain, doubling a slab
+            // Something of their own in a gap: theirs to take back, until the town rebuilds here.
+            if (!(e.getBlock().getBlockData() instanceof org.bukkit.block.data.Ageable)) g.structures.remove(AIGovernor.key(e.getBlock().getX(), e.getBlock().getY(), e.getBlock().getZ()));
+        }
         if (e.getBlock().getType() == Material.TNT && !g.isCitizen(e.getPlayer())) say(g, "tnt", e.getPlayer(), null);
     }
 
     // ---- keep the town standing ----
     @EventHandler public void boom(EntityExplodeEvent e) { e.blockList().removeIf(this::structure); }
     @EventHandler public void boom(BlockExplodeEvent e) { e.blockList().removeIf(this::structure); }
-    @EventHandler public void burn(BlockBurnEvent e) { if (structure(e.getBlock())) e.setCancelled(true); }
+    @EventHandler public void burn(BlockBurnEvent e) {
+        if (!structure(e.getBlock())) return;
+        e.setCancelled(true);
+        // With nothing to eat it would burn on that spot forever.
+        if (e.getIgnitingBlock() != null && e.getIgnitingBlock().getType() == Material.FIRE) e.getIgnitingBlock().setType(Material.AIR);
+    }
+    @EventHandler public void spread(BlockIgniteEvent e) {
+        if ((e.getCause() == BlockIgniteEvent.IgniteCause.SPREAD || e.getCause() == BlockIgniteEvent.IgniteCause.LAVA) && g.townAt(e.getBlock().getLocation()) != null) e.setCancelled(true);
+    }
+    @EventHandler public void push(BlockPistonExtendEvent e) { if (e.getBlocks().stream().anyMatch(this::structure)) e.setCancelled(true); }
+    @EventHandler public void pull(BlockPistonRetractEvent e) { if (e.getBlocks().stream().anyMatch(this::structure)) e.setCancelled(true); }
+    /** Also keeps water out of a hole, which would otherwise no longer look like one that needs repair. */
+    @EventHandler public void flow(BlockFromToEvent e) { if (structure(e.getToBlock())) e.setCancelled(true); }
+    @EventHandler public void dry(BlockFadeEvent e) { if (e.getBlock().getType() == Material.FARMLAND && structure(e.getBlock())) e.setCancelled(true); }
+    @EventHandler public void scoop(PlayerBucketFillEvent e) { if (structure(e.getBlock())) e.setCancelled(true); }
+    @EventHandler public void pour(PlayerBucketEmptyEvent e) { if (structure(e.getBlock())) e.setCancelled(true); }
     @EventHandler public void trample(EntityChangeBlockEvent e) { if (structure(e.getBlock())) e.setCancelled(true); }
     @EventHandler public void trample(PlayerInteractEvent e) {
         if (e.getAction() == Action.PHYSICAL && e.getClickedBlock() != null && e.getClickedBlock().getType() == Material.FARMLAND && structure(e.getClickedBlock())) e.setCancelled(true);
     }
     @EventHandler public void spawn(CreatureSpawnEvent e) {
-        if (e.getSpawnReason() == CreatureSpawnEvent.SpawnReason.NATURAL && e.getEntity() instanceof Monster && g.townAt(e.getLocation()) != null) e.setCancelled(true);
+        if (e.getSpawnReason() == CreatureSpawnEvent.SpawnReason.NATURAL && e.getEntity() instanceof Enemy && g.townAt(e.getLocation()) != null) e.setCancelled(true);
     }
 }

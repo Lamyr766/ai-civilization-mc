@@ -35,7 +35,7 @@ public final class AIGovernor extends JavaPlugin {
     final Set<UUID> loggedIn = ConcurrentHashMap.newKeySet();
     /** Lower-case name -> cell location. */
     final Map<String, Location> jailed = new ConcurrentHashMap<>();
-    /** Blocks that belong to town buildings. */
+    /** Blocks that belong to town buildings. Main thread only. */
     final Set<Long> structures = new HashSet<>();
     volatile boolean internetMode = false;
 
