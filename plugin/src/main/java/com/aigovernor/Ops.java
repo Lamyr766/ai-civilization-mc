@@ -206,6 +206,7 @@ final class Ops {
                 Player target = o.has("to") ? g.getServer().getPlayerExact(s(o, "to")) : null;
                 if (o.has("to") && target == null) throw new IllegalStateException("target offline");
                 move(p, target != null ? target.getLocation() : new Location(w, i(o, "x") + .5, i(o, "y"), i(o, "z") + .5));
+                if (target == null) free(w, p.getBoundingBox()); // the spot may be inside a hillside
                 return ok();
             }
             case "jail": {
