@@ -26,13 +26,13 @@ class Paths extends Movements {
 class Citizen {
   constructor(info, crew) {
     this.update(info); this.crew = crew; this.town = crew.town; this.bridge = crew.town.bridge;
-    this.online = false; this.want = false; this.doing = 'away'; this.why = ''; this.tries = 0; this.run = 0; this.orders = []; this.bad = new Map(); this.lastTalk = 0; this.fails = 0;
+    this.online = false; this.want = false; this.doing = 'away'; this.why = ''; this.tries = 0; this.run = 0; this.life = 0; this.orders = []; this.bad = new Map(); this.lastTalk = 0; this.fails = 0;
   }
   update(info) { this.info = info; for (const k of ['name', 'role', 'color', 'work']) this[k] = info[k]; }
   get child() { return this.info.age < 16; }
   // ---- life cycle: exactly one connection and one retry timer at a time ----
   start() { this.want = true; if (!this.bot && !this.timer) this.connect(); }
-  stop() { this.want = false; clearTimeout(this.timer); this.timer = null; this.run++; const b = this.bot; this.bot = null; this.online = false; this.doing = 'away'; try { b?.quit(); } catch { /* already gone */ } }
+  stop() { this.want = false; clearTimeout(this.timer); this.timer = null; this.run++; this.dropOrders(); const b = this.bot; this.bot = null; this.online = false; this.doing = 'away'; try { b?.quit(); } catch { /* already gone */ } }
   retry() { if (!this.want || this.timer) return; const ms = Math.min(60000, 3000 * 1.6 ** this.tries++); this.timer = setTimeout(() => { this.timer = null; this.connect(); }, ms); }
   async connect() {
     if (!this.want || this.bot) return;
@@ -43,7 +43,8 @@ class Citizen {
     bot.once('spawn', () => {
       if (this.bot !== bot) return;
       this.tries = 0; this.online = true; this.setup(bot);
-      const id = ++this.run; this.live(id).catch(e => console.error(this.name, e.message));
+      const id = ++this.run, before = this.loop; // whatever they were doing before the line dropped has to wind down first, or two lives would steer one body
+      this.loop = Promise.resolve(before).then(() => this.live(id)).catch(e => console.error(this.name, e.message));
     });
     bot.on('kicked', r => { this.lastKick = typeof r === 'string' ? r : JSON.stringify(r); });
     bot.on('error', () => {}); // always followed by 'end'
@@ -59,23 +60,27 @@ class Citizen {
     bot.on('death', () => { this.died = true; this.town.remember(this.name, 'I nearly died out there', 7); });
   }
   distance(x, z) { const p = this.bot?.entity?.position; return p ? Math.hypot(p.x - x, p.z - z) : 1e9; }
-  order(action, who, minutes) { this.orders = [{ action, who, minutes }]; this.stopNow(); }
+  order(action, who, minutes) { const jail = action !== 'jail' && this.orders.find(o => o.action === 'jail'); this.dropOrders(); this.orders = [...(jail ? [jail] : []), { action, who, minutes }]; this.stopNow(); }
+  /** Forget orders not yet begun, and tell the realm not to wait for them. */
+  dropOrders() { const r = this.crew.realm; for (const o of this.orders.splice(0)) { if (/^(caravan|spy)$/.test(o.action)) r?.busy.delete(this.town.id); if (o.action === 'raid') r?.raiderDone(this, false); } }
   stopNow() { this.interrupt = true; try { this.bot?.pathfinder.setGoal(null); } catch { /* not moving */ } }
 
   // ---- the loop ----
   async live(id) {
+    this.life = id; this.claim = null;
     await wait(1500 + Math.random() * 3000);
     while (this.run === id) {
       let a;
       try {
         this.away = false; this.interrupt = false; this.died = false;
         await this.needs();
-        a = this.orders.shift() || await this.decide();
+        if (this.run !== id) return;
+        a = this.sentence ? { action: 'jail' } : this.orders.shift() || await this.decide();
         if (this.run !== id) return;
         this.doing = LABEL[a.action] || a.action; this.why = a.why || '';
         const t0 = Date.now(), res = await this.perform(a);
         if (res) this.town.remember(this.name, res, 2);
-        this.fails = res === false ? this.fails + 1 : 0;
+        this.fails = res === false && !this.interrupt ? this.fails + 1 : 0;
         if (Date.now() - t0 < 3000) await wait(3000); // never spin
       } catch (e) {
         if (this.run !== id) return;
@@ -122,7 +127,8 @@ class Citizen {
     } catch { return instinct(); }
   }
   perform(a) { return this['do_' + a.action]?.(a) ?? false; }
-  ok() { return this.online && !this.interrupt && !this.died; }
+  /** May the current activity go on? Not after a reconnect: that is a new life. */
+  ok() { return this.online && this.life === this.run && !this.interrupt && !this.died; }
 
   // ---- movement ----
   async go(goal, ms = 30000) {
@@ -138,7 +144,7 @@ class Citizen {
   }
   async sendHome() { const c = this.town.state.center; await this.bridge.op('tp', { player: this.name, x: c.x + 4 + Math.floor(Math.random() * 3), y: c.y + 1, z: c.z + 5 }); await wait(500); }
   async deliver(verb) {
-    if (!this.online || this.died) return false;
+    if (!this.online || this.life !== this.run || this.died) return false;
     await this.goHome();
     const got = await this.bridge.op('drain', { player: this.name, items: Object.keys(MATERIALS) }), r = this.town.deposit(this.name, got);
     const txt = Object.entries(r.sum).map(([k, n]) => `${n} ${k}`).join(' and ');
@@ -338,7 +344,7 @@ class Citizen {
     await this.back(); return res;
   }
   async do_raid() {
-    const r = this.crew.realm, foe = r.other(this.town.id).town; this.away = true; let alive = false, k = 0;
+    const r = this.crew.realm, foe = r.other(this.town.id).town; this.away = true; let alive = false, k = 0; if (!r.s.war) return null;
     try {
       const c = foe.state.center, me = this.bot.entity.position, a = Math.atan2(me.z - c.z, me.x - c.x);
       if (!await this.travel(c.x + Math.cos(a) * 46, c.z + Math.sin(a) * 46)) return 'I fell before we reached them';
@@ -353,7 +359,11 @@ class Citizen {
     try { this.bot?.pathfinder.setGoal(null); } catch { /* disconnected */ } return `I spent time with ${a.who}`;
   }
   async do_come(a) { const p = this.town.online.get(a.who.toLowerCase()); if (!p) return false; await this.go(new goals.GoalNear(p.x, p.y, p.z, 2), 45000); await wait(6000); return `I went to see ${a.who}`; }
-  async do_jail(a) { const c = a.cell || this.town.cell(); await this.bridge.op('tp', { player: this.name, ...c }); this.interrupt = false; const end = Date.now() + a.minutes * 60000; while (this.online && Date.now() < end) await wait(1000); if (this.online) await this.sendHome(); return `I served ${a.minutes} minutes in jail`; }
+  async do_jail(a) { // a sentence is served in full, through lost connections and deaths too
+    const d = this.sentence ||= { until: Date.now() + a.minutes * 60000, minutes: a.minutes, cell: a.cell || this.town.cell() }, here = () => this.online && this.life === this.run;
+    while (here() && Date.now() < d.until) { if (this.bot.health > 0 && this.distance(d.cell.x, d.cell.z) > 4) await this.bridge.op('tp', { player: this.name, ...d.cell }); await wait(1000); }
+    if (!here()) return null; this.sentence = null; this.interrupt = false; await this.sendHome(); return `I served ${d.minutes} minutes in jail`;
+  }
 }
 
 class Crew {
