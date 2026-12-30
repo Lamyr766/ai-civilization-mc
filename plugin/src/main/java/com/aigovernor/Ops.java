@@ -230,7 +230,13 @@ final class Ops {
                 Material m = material(s(o, "item")); int n = i(o, "count");
                 int have = 0;
                 for (ItemStack it : inv.getStorageContents()) if (it != null && it.getType() == m) have += it.getAmount();
-                if (have >= n) inv.removeItem(new ItemStack(m, n));
+                // By kind, not by removeItem(): that skips renamed items, which could then be handed in again and again.
+                if (have >= n) for (int k = 0, left = n; k < inv.getStorageContents().length && left > 0; k++) {
+                    ItemStack it = inv.getItem(k);
+                    if (it == null || it.getType() != m) continue;
+                    int cut = Math.min(left, it.getAmount()); left -= cut;
+                    it.setAmount(it.getAmount() - cut); inv.setItem(k, it.getAmount() > 0 ? it : null);
+                }
                 JsonObject r = new JsonObject(); r.addProperty("ok", have >= n); r.addProperty("have", have);
                 return r;
             }
