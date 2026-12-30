@@ -114,7 +114,9 @@ final class Events implements Listener {
         JsonObject o = AIGovernor.event("death");
         o.addProperty("player", p.getName());
         o.addProperty("detail", how == null ? p.getName() + " died" : how);
-        o.addProperty("town", g.townAt(p.getLocation()));
+        Location l = p.getLocation(); // who was near enough to see it?
+        o.addProperty("x", l.getBlockX()); o.addProperty("y", l.getBlockY()); o.addProperty("z", l.getBlockZ());
+        o.addProperty("town", g.townAt(l));
         if (k != null && k != p) o.addProperty("killer", k.getName());
         g.send(o);
     }
