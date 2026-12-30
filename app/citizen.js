@@ -12,6 +12,17 @@ const rand = a => a[Math.floor(Math.random() * a.length)];
 const KIT = ['iron_pickaxe', 'iron_axe', 'iron_sword', 'iron_shovel'];
 const LABEL = { chop: 'cutting wood', mine: 'mining', farm: 'working the farm', hunt: 'hunting', build: 'building', patrol: 'on patrol', explore: 'exploring', trade: 'making a deal', talk: 'chatting', scheme: 'up to something', rest: 'resting', defend: 'defending the town', follow: 'keeping someone company', come: 'on the way over', jail: 'in jail', learn: 'learning a trade', play: 'playing', caravan: 'on a trade journey', spy: 'on a secret errand', raid: 'marching to war' };
 
+/** The route planner looks at every block many times over. Remembering them for the length of one search makes planning several times cheaper. */
+class Paths extends Movements {
+  clearCollisionIndex() { super.clearCollisionIndex(); this.seen = new Map(); }
+  getBlock(pos, dx, dy, dz) {
+    if (!pos) return super.getBlock(pos, dx, dy, dz);
+    const k = ((Math.floor(pos.x + dx) & 4095) * 4096 + (Math.floor(pos.z + dz) & 4095)) * 512 + pos.y + dy + 64, m = this.seen ||= new Map(); let e = m.get(k);
+    if (!e) { const b = super.getBlock(pos, dx, dy, dz); if (!b.position) return b; m.set(k, e = { b, h: b.height }); } // blocks not loaded yet may still arrive
+    e.b.height = e.h; return e.b; // the planner raises this on blocks it means to build on
+  }
+}
+
 class Citizen {
   constructor(info, crew) {
     this.update(info); this.crew = crew; this.town = crew.town; this.bridge = crew.town.bridge;
@@ -27,7 +38,7 @@ class Citizen {
     if (!this.want || this.bot) return;
     try { await this.bridge.op('expect', { player: this.name }); } catch { return this.retry(); }
     if (!this.want || this.bot) return;
-    const bot = this.bot = mineflayer.createBot({ host: '127.0.0.1', port: config.gamePort, username: this.name, version: '1.21.1', auth: 'offline', viewDistance: 5, checkTimeoutInterval: 60000, hideErrors: true, logErrors: false });
+    const bot = this.bot = mineflayer.createBot({ host: '127.0.0.1', port: config.gamePort, username: this.name, version: '1.21.1', auth: 'offline', viewDistance: 4, checkTimeoutInterval: 60000, hideErrors: true, logErrors: false });
     bot.loadPlugin(pathfinder);
     bot.once('spawn', () => {
       if (this.bot !== bot) return;
@@ -39,11 +50,12 @@ class Citizen {
     bot.on('end', () => { if (this.bot !== bot) return; this.bot = null; this.online = false; this.doing = 'away'; this.run++; if (this.lastKick) { console.log(`${this.name} was disconnected: ${this.lastKick.slice(0, 200)}`); this.lastKick = null; } this.retry(); });
   }
   setup(bot) {
-    const m = new Movements(bot), inTown = b => this.crew.protectedAt(b.position) ? 100 : 0;
+    const m = new Paths(bot), inTown = b => this.crew.protectedAt(b.position) ? 100 : 0;
     m.allowParkour = false; m.maxDropDown = 4; m.allow1by1towers = true; m.liquidCost = 12;
     m.exclusionAreasBreak = [inTown]; m.exclusionAreasPlace = [inTown];
     bot.pathfinder.setMovements(m); bot.pathfinder.thinkTimeout = 4000; bot.pathfinder.tickTimeout = 8;
     this.bridge.do('kit', { player: this.name, items: this.child ? ['wooden_hoe'] : KIT });
+    bot._client.removeAllListeners('update_light'); // nobody here reads light levels, and unpacking them is costly
     bot.on('death', () => { this.died = true; this.town.remember(this.name, 'I nearly died out there', 7); });
   }
   distance(x, z) { const p = this.bot?.entity?.position; return p ? Math.hypot(p.x - x, p.z - z) : 1e9; }
@@ -142,9 +154,25 @@ class Citizen {
   // ---- gathering ----
   find(ids, dist, filter = () => true) {
     const me = this.bot.entity.position, now = Date.now();
-    return this.bot.findBlocks({ matching: ids, maxDistance: dist, count: 120 })
+    return this.scan(ids, dist, 120)
       .filter(p => !this.crew.protectedAt(p) && !((this.bad.get(String(p)) || 0) > now) && !this.crew.claimed(p, this) && filter(p))
       .sort((a, b) => a.distanceTo(me) - b.distanceTo(me));
+  }
+  /** Nearest blocks of these kinds. Reads the block numbers straight from the map: the library builds a full object for each of thousands of blocks, which held everyone up. */
+  scan(ids, dist, count) {
+    const bot = this.bot, me = bot.entity.position.floored(), want = new Set(ids), kinds = bot.registry.blocksByStateId, is = s => want.has(kinds[s]?.id), min = bot.game.minY, near = [], out = [];
+    for (let cx = me.x - dist >> 4; cx <= me.x + dist >> 4; cx++) for (let cz = me.z - dist >> 4; cz <= me.z + dist >> 4; cz++) {
+      const col = bot.world.getColumn(cx, cz); if (!col) continue;
+      for (let i = Math.max(0, me.y - dist - min >> 4); i <= me.y + dist - min >> 4; i++) {
+        const s = col.sections[i]; if (!s || s.palette && !s.palette.some(is)) continue;
+        const at = new Vec3(cx * 16, i * 16 + min, cz * 16), gap = (p, a) => Math.max(a - p, p - a - 15, 0); near.push({ s, at, d: Math.hypot(gap(me.x, at.x), gap(me.y, at.y), gap(me.z, at.z)) });
+      }
+    }
+    for (const { s, at, d } of near.sort((a, b) => a.d - b.d)) {
+      if (d > dist || out.length >= count) break;
+      for (let y = 0; y < 16; y++) for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) if (is(s.get({ x, y, z }))) { const p = at.offset(x, y, z); if (p.distanceTo(me) <= dist) out.push(p); }
+    }
+    return out.sort((a, b) => a.distanceTo(me) - b.distanceTo(me)).slice(0, count);
   }
   async dig(pos, tool) {
     const b = this.bot.blockAt(pos); if (!b || b.name === 'air') return false;
