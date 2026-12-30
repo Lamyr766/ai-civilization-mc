@@ -28,7 +28,7 @@ function writeJSON(f, obj) { // write-then-rename, so a crash or a power cut can
   const fd = fs.openSync(f + '.tmp', 'w');
   try { fs.writeFileSync(fd, JSON.stringify(obj, null, 1)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
   // On Windows a virus scanner or backup program can hold the file for a moment.
-  for (let i = 0; ; i++) { try { return fs.renameSync(f + '.tmp', f); } catch (e) { if (i >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) throw e; nap(60); } }
+  for (let i = 0; ; i++) { try { return fs.renameSync(f + '.tmp', f); } catch (e) { if (i >= 25 || !['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) throw e; nap(60); } }
 }
 function readJSON(f) {
   for (const x of [f, f + '.bak']) {
