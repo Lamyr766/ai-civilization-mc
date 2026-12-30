@@ -445,8 +445,9 @@ class Citizen {
   async do_come(a) { const p = this.town.online.get(a.who.toLowerCase()); if (!p) return false; await this.go(new goals.GoalNear(p.x, p.y, p.z, 2), 45000); await wait(6000); return `I went to see ${a.who}`; }
   async do_jail(a) { // a sentence is served in full, through lost connections and deaths too
     const d = this.sentence ||= { until: Date.now() + a.minutes * 60000, minutes: a.minutes, cell: a.cell || this.town.cell() }, here = () => this.online && this.life === this.run;
-    while (here() && Date.now() < d.until) { if (this.bot.health > 0 && this.distance(d.cell.x, d.cell.z) > 4) await this.bridge.op('tp', { player: this.name, ...d.cell }); await wait(1000); }
-    if (!here()) return null; this.sentence = null; this.interrupt = false; await this.sendHome(); return `I served ${d.minutes} minutes in jail`;
+    const freed = () => { const until = this.town.known?.(this.name)?.jailUntil; if (until) d.booked = true; return d.booked && !until && d.until - Date.now() > 5000; }; let pardoned = false;
+    while (here() && Date.now() < d.until && !(pardoned = freed())) { if (this.bot.health > 0 && this.distance(d.cell.x, d.cell.z) > 4) await this.bridge.op('tp', { player: this.name, ...d.cell }); await wait(1000); }
+    if (!here()) return null; this.sentence = null; this.interrupt = false; await this.sendHome(); return pardoned ? 'I was pardoned and let out of jail early' : `I served ${d.minutes} minutes in jail`;
   }
 }
 

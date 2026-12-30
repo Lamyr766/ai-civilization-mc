@@ -62,6 +62,10 @@ test('a sentence survives a lost connection and an escape', async () => {
   assert.ok(c.sentence, 'still to be served'); c.online = true; c.life = c.run; c.sentence.until = Date.now() + 1500; const n = bridge.count('tp'); b.entity.position = new Vec3(4, 65, 5);
   assert.match(await c.do_jail({}), /1 minutes in jail/); assert.ok(bridge.count('tp') > n + 1); assert.equal(c.sentence, null);
 });
+test('a pardoned citizen leaves jail at once', async () => {
+  const { c } = make(); const me = { jailUntil: Date.now() + 600000 }; c.town.known = () => me; const served = c.do_jail({ minutes: 10 });
+  await wait(50); delete me.jailUntil; assert.match(await served, /pardoned/); assert.equal(c.sentence, null);
+});
 test('an order that never began frees the road for the next envoy, and nobody talks their way out of jail', () => {
   const { c, crew } = make(); crew.realm = { busy: new Set(['home']), raiderDone() {} };
   c.order('caravan'); c.order('follow', 'Jay'); assert.equal(crew.realm.busy.size, 0);
