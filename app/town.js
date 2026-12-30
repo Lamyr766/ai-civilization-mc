@@ -25,6 +25,9 @@ const PAY = { wood: .25, stone: .2, ore: 1, food: .8 };
 
 const low = s => String(s).toLowerCase();
 const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+const COMMON = new Set('the and you for are was his her him she its our with that this have has had what said from they your about will would could there here them then just like know some how who why can not but les des une est que qui pour avec dans vous mon pas'.split(' '));
+/** The telling words in a text. Names count in parts too, so "Pete" finds PixelPete. */
+const keywords = s => new Set((low(String(s).replace(/(\p{Ll})(?=\p{Lu})/gu, '$1 ')).match(/[\p{L}\d_]{3,}/gu) || []).filter(w => !COMMON.has(w)));
 
 class Town extends EventEmitter {
   constructor(bridge, { id = 'home', founders = HOME_FOUNDERS.slice(0, config.citizens), leader, name } = {}) {
@@ -43,6 +46,7 @@ class Town extends EventEmitter {
   settlers() { return this.founders.map((f, i) => ({ ...f, traits: [...f.traits], work: { ...f.work }, age: 19 + (i * 7) % 18, lifespan: 71 + (i * 11) % 19 })); }
   /** Saves from version 3 keep their town: the same ten people become its founding generation. */
   upgrade(s) {
+    for (const j of s?.jobs || []) delete j.busy; // older saves could keep a job locked
     if (!s || s.version >= 4) return s;
     s.roster = this.settlers(); s.ancestors = [];
     for (const p of s.projects) if (p.type === 'home') { const f = HOME_FOUNDERS[p.home]; p.owner = f.name; p.color = f.color; }
@@ -65,32 +69,36 @@ class Town extends EventEmitter {
   // ---- records ----
   feed(kind, text, who) { const e = { t: Date.now(), day: this.state.day, kind, text, who, ...(!this.main && { town: this.name }) }; this.state.log.push(e); if (this.state.log.length > 400) this.state.log.splice(0, 100); this.touch(); this.emit('feed', e); }
   news(text, imp = 4) { this.feed('news', text); if (this.main) this.bridge.do('announce', { text }); for (const c of this.roster) this.remember(c.name, text, imp); }
-  person(name) {
-    const k = low(name);
-    if (!Object.hasOwn(this.state.people, k)) { this.state.people[k] = { name, citizen: false, gold: 100, rep: 50, crimes: 0, given: 0 }; this.touch(); }
+  /** The dead keep no purse, so business that finishes after a funeral can't bring them back. */
+  gone(name) { const k = low(name); return !this.known(k) && (this.state.ancestors || []).some(a => low(a.name) === k); }
+  person(name, arrived) {
+    const k = low(name), p = { name, citizen: false, gold: 100, rep: 50, crimes: 0, given: 0 };
+    if (!arrived && this.gone(name)) return { ...p, citizen: true, gold: 0 };
+    if (!this.known(k)) { Object.defineProperty(this.state.people, k, { value: p, enumerable: true, writable: true, configurable: true }); this.touch(); } // even for a player called __proto__
     return this.state.people[k];
   }
   known(name) { const k = low(name); return Object.hasOwn(this.state.people, k) ? this.state.people[k] : null; }
-  gold(name, d) { const p = this.person(name); p.gold = Math.max(0, Math.round(p.gold + d)); this.touch(); return p.gold; }
+  gold(name, d) { if (this.gone(name)) { this.state.treasury += Math.max(0, Math.round(d)); this.touch(); return 0; } const p = this.person(name); p.gold = Math.max(0, Math.round(p.gold + d)); this.touch(); return p.gold; }
   rep(name, d) { const p = this.person(name); p.rep = clamp(p.rep + d, 0, 100); this.touch(); return p.rep; }
   standing(r) { return r >= 85 ? 'beloved hero' : r >= 65 ? 'respected' : r >= 40 ? 'ordinary' : r >= 20 ? 'suspicious' : 'outlaw'; }
   relKey(a, b) { return [low(a), low(b)].sort().join('|'); }
   relation(a, b) { return this.state.rel[this.relKey(a, b)] || 0; }
-  relate(a, b, d) { const k = this.relKey(a, b); this.state.rel[k] = clamp((this.state.rel[k] || 0) + d, -100, 100); this.touch(); }
+  relate(a, b, d) { if (this.gone(a) || this.gone(b)) return; const k = this.relKey(a, b); this.state.rel[k] = clamp((this.state.rel[k] || 0) + d, -100, 100); this.touch(); }
   feeling(a, b) { const r = this.relation(a, b); return r >= 50 ? 'close friend' : r >= 15 ? 'friend' : r <= -50 ? 'enemy' : r <= -15 ? 'rival' : 'acquaintance'; }
 
   // ---- memory: recent, important and relevant things come back first ----
-  mind(name) { return this.state.minds[low(name)] ||= { events: [], beliefs: [], weight: 0 }; }
+  mind(name) { return this.gone(name) ? { events: [], beliefs: [], weight: 0 } : this.state.minds[low(name)] ||= { events: [], beliefs: [], weight: 0 }; }
   remember(name, text, imp = 3) {
-    const m = this.mind(name);
+    const m = this.mind(name), gist = x => imp > 3 ? x : x.replace(/\d+/g, '#'), same = m.events.findIndex(e => gist(e.text) === gist(text.slice(0, 220)));
+    if (same >= 0) m.events.splice(same, 1); // routine days blur into one, leaving room for what matters
     m.events.push({ t: Date.now(), day: this.state.day, text: text.slice(0, 220), imp }); m.weight += imp;
-    if (m.events.length > 80) { const now = Date.now(); let worst = 0, ws = 1e9; m.events.slice(0, -10).forEach((e, i) => { const s = e.imp - (now - e.t) / 36e5; if (s < ws) { ws = s; worst = i; } }); m.events.splice(worst, 1); }
+    if (m.events.length > 80) { let worst = 0, ws = 1e9; m.events.slice(0, -10).forEach((e, i) => { const s = e.imp - (this.state.day - e.day) * .3; if (s < ws) { ws = s; worst = i; } }); m.events.splice(worst, 1); }
     this.touch();
   }
   recall(name, about = '', n = 6) {
-    const words = new Set(low(about).match(/[\p{L}\d_]{4,}/gu) || []), now = Date.now();
+    const words = keywords(about), now = Date.now(), day = this.state.day;
     return this.mind(name).events
-      .map(e => ({ e, s: e.imp * .6 + 5 * Math.exp(-(now - e.t) / 18e5) + 3 * (low(e.text).match(/[\p{L}\d_]{4,}/gu) || []).filter(w => words.has(w)).length }))
+      .map(e => ({ e, s: e.imp * .6 + 3 * Math.exp(-(now - e.t) / 18e5) + 3 * .6 ** (day - e.day) + 3 * [...keywords(e.text)].filter(w => words.has(w)).length }))
       .sort((a, b) => b.s - a.s).slice(0, n).sort((a, b) => a.e.t - b.e.t).map(x => `Day ${x.e.day}: ${x.e.text}`);
   }
 
@@ -102,7 +110,8 @@ class Town extends EventEmitter {
       fs.copyFileSync(this.file, path.join(DATA, `${this.id}-old-${Date.now()}.json`));
       this.state = this.fresh(worldId); this.feed('system', 'New world found, so a new town begins. The old town was archived.');
     }
-    this.state.worldId = worldId;
+    this.state.worldId = worldId; this.failed = {};
+    const built = this.state.projects; if (!built.some(p => p.type === 'jail' && p.done) && built.every(p => ['plaza', 'jail'].includes(p.type))) { this.state.center = null; this.state.projects = []; } // founding was cut short
     if (!this.state.center) await this.found(near);
     const c = this.state.center;
     await b.op('town', { ...c, radius: BP.TOWN_RADIUS, town: this.id });
@@ -136,7 +145,7 @@ class Town extends EventEmitter {
   }
   completions() {
     const names = [...this.roster, ...(this.realm?.open ? this.realm.rival.roster : [])].map(c => c.name);
-    return { visit: names, pay: names, buy: Object.keys(SHOP), enact: Object.keys(LAWS), repeal: Object.keys(LAWS), project: Object.keys(BP.SLOTS).concat('home'), vote: this.roster.map(c => c.name), family: names, envoy: ['gift', 'trade', 'spy', 'insult', 'war', 'peace'], deliver: ['1', '2', '3'] };
+    return { visit: names, pay: this.roster.map(c => c.name), buy: Object.keys(SHOP), enact: Object.keys(LAWS), repeal: Object.keys(LAWS), project: Object.keys(BP.SLOTS).concat('home'), vote: this.roster.map(c => c.name), family: names, envoy: ['gift', 'trade', 'spy', 'insult', 'war', 'peace'], deliver: ['1', '2', '3'] };
   }
   clock(s) {
     this.time = s.time; this.storm = s.storm; this.tps = s.tps;
@@ -179,13 +188,14 @@ class Town extends EventEmitter {
   }
   async nextProject() {
     if (this.active || this.planning) return this.active;
-    const open = this.options(); if (!open.length) return null;
+    const can = this.options(), open = can.filter(t => !(this.failed?.[t] > Date.now())); if (!open.length) return null;
     let type = open.includes(this.state.wish) ? this.state.wish : null;
     if (!type || !this.state.projects.some(p => p.type === 'storehouse')) {
       const n = {}; type = (this.main ? BP.ORDER : BP.RAVEN_ORDER).find(t => { n[t] = (n[t] || 0) + 1; return open.includes(t) && this.state.projects.filter(p => p.type === t).length < n[t]; }) || open[0];
     }
     this.planning = true;
-    try { this.state.wish = null; const p = await this.plan(type); this.news(`Work begins on ${this.label(p)}.`); return p; }
+    try { const p = await this.plan(type); if (type === this.state.wish || !can.includes(this.state.wish)) this.state.wish = null; this.news(`Work begins on ${this.label(p)}.`); return p; }
+    catch (e) { (this.failed ||= {})[type] = Date.now() + 3 * 60000; throw e; } // build something else meanwhile
     finally { this.planning = false; }
   }
   /** Give a builder the next few blocks, paid from the stockpile. Returns null when there's nothing to do or pay with. */
@@ -193,6 +203,7 @@ class Town extends EventEmitter {
     const broken = this.state.projects.find(p => p.repairs.length), p = broken || this.active;
     if (!p) return null;
     const all = this.absolute(p), out = [], st = this.state.stock;
+    if (!broken && p.placed >= all.length) { this.finish(p); return null; } // the last block was laid just before a restart
     while (out.length < n) {
       const i = broken ? p.repairs[0] : p.placed;
       if (i === undefined || i >= all.length) break;
@@ -207,7 +218,7 @@ class Town extends EventEmitter {
   finish(p, by) {
     if (p.done || p.placed < this.size(p)) return;
     p.done = true; this.short = null;
-    this.news(`${this.label(p)} is finished! ${by} laid the last block.`, 6); this.rep(by, 3); this.bridge.do('event', { kind: 'festival', town: this.id });
+    this.news(`${this.label(p)} is finished!${by ? ` ${by} laid the last block.` : ''}`, 6); if (by) this.rep(by, 3); this.bridge.do('event', { kind: 'festival', town: this.id });
   }
   async inspect() { // find holes in finished buildings
     for (const p of this.state.projects.filter(p => p.done)) {
@@ -237,10 +248,10 @@ class Town extends EventEmitter {
     return null;
   }
   fillJobs() {
-    while (this.state.jobs.length < 3) {
+    while (this.state.jobs.length < 3 && this.state.treasury >= 10) {
       const hard = Math.random() * Math.random(), [item, count, gold] = JOBS[Math.floor(hard * JOBS.length)];
       if (this.state.jobs.some(j => j.item === item)) continue;
-      const reward = Math.max(10, Math.min(gold, this.state.treasury)); this.state.treasury = Math.max(0, this.state.treasury - reward);
+      const reward = Math.min(gold, this.state.treasury); this.state.treasury -= reward; // set aside now, so it is always there to pay
       const by = this.roster[Math.floor(Math.random() * this.roster.length)].name;
       this.state.jobs.push({ id: ++this.state.jobSeq, item, count, reward, by });
     }
@@ -257,9 +268,9 @@ class Town extends EventEmitter {
   // ---- justice ----
   cell() { const j = this.state.projects.find(p => p.type === 'jail'); return { x: j.x, y: j.y + 1, z: j.z - 2 }; }
   jail(name, minutes) { const p = this.person(name); p.jailUntil = Date.now() + minutes * 60000; p.crimes++; this.touch(); this.holdPrisoner(name); }
-  holdPrisoner(name) { this.bridge.do('jail', { player: name, ...this.cell() }); }
+  holdPrisoner(name) { if (this.member(name)) this.emit('prisoner', name); else this.bridge.do('jail', { player: name, ...this.cell() }); }
   free(name) { const p = this.known(name); if (!p?.jailUntil) return false; delete p.jailUntil; this.touch(); this.bridge.do('unjail', { player: p.name }); return true; }
-  releaseDue() { for (const p of Object.values(this.state.people)) if (p.jailUntil && p.jailUntil <= Date.now()) { this.free(p.name); this.news(`${p.name} has served their time and walks free.`, 2); } }
+  releaseDue() { for (const p of Object.values(this.state.people)) if (p.jailUntil && p.jailUntil <= Date.now()) { this.free(p.name); this.news(`${p.name} has served their time and walks free.`, 2); } else if (p.jailUntil && this.member(p.name)) this.holdPrisoner(p.name); }
 
   // ---- elections ----
   get humanGovernor() { return !this.known(this.state.governor)?.citizen; }

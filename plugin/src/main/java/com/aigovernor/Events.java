@@ -48,7 +48,8 @@ final class Events implements Listener {
     @EventHandler(priority = EventPriority.LOWEST) public void preLogin(AsyncPlayerPreLoginEvent e) {
         String n = e.getName().toLowerCase(Locale.ROOT);
         if (g.citizens.containsKey(n)) {
-            Long until = g.tickets.remove(n);
+            // Bots join from this PC. Anyone else is turned away without using up the ticket.
+            Long until = e.getAddress().isLoopbackAddress() ? g.tickets.remove(n) : null;
             if (until == null || until < System.currentTimeMillis())
                 e.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER, "That name belongs to a citizen of this town.");
             return;
@@ -62,11 +63,12 @@ final class Events implements Listener {
         Player p = e.getPlayer();
         if (g.isCitizen(p)) { e.setJoinMessage(null); g.ops.dress(p); if (!p.hasPlayedBefore() && g.spawnOf(p) != null) p.teleport(g.spawnOf(p)); return; }
         if (!p.hasPlayedBefore() && g.spawnOf(p) != null) p.teleport(g.spawnOf(p));
-        if (g.locked(p)) p.sendMessage(g.accounts.exists(p.getName()) ? "§eWelcome back. Use /login <password>" : "§ePick a password: /register <password>");
+        if (g.locked(p)) { p.leaveVehicle(); g.askPassword(p); }
         else sendJoin(g, p);
     }
     @EventHandler public void quit(PlayerQuitEvent e) {
         Player p = e.getPlayer();
+        g.ops.hush(p);
         if (g.isCitizen(p)) { e.setQuitMessage(null); return; }
         if (!g.locked(p)) say(g, "quit", p, null);
         g.loggedIn.remove(p.getUniqueId());
@@ -78,6 +80,7 @@ final class Events implements Listener {
     }
     @EventHandler public void interact(PlayerInteractEvent e) { if (held(e.getPlayer())) e.setCancelled(true); }
     @EventHandler public void entity(PlayerInteractEntityEvent e) { if (held(e.getPlayer())) e.setCancelled(true); }
+    @EventHandler public void entity(PlayerInteractAtEntityEvent e) { if (held(e.getPlayer())) e.setCancelled(true); } // armour stands
     @EventHandler public void drop(PlayerDropItemEvent e) { if (g.locked(e.getPlayer())) e.setCancelled(true); }
     @EventHandler public void inv(InventoryClickEvent e) { if (e.getWhoClicked() instanceof Player p && g.locked(p)) e.setCancelled(true); }
     @EventHandler public void pickup(EntityPickupItemEvent e) { if (e.getEntity() instanceof Player p && g.locked(p)) e.setCancelled(true); }
@@ -99,17 +102,21 @@ final class Events implements Listener {
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true) public void chat(AsyncPlayerChatEvent e) {
         Player p = e.getPlayer();
         if (g.locked(p)) { e.setCancelled(true); return; }
+        e.getRecipients().removeIf(g::locked);
         if (!g.isCitizen(p)) { String msg = e.getMessage(); g.getServer().getScheduler().runTask(g, () -> say(g, "chat", p, msg)); }
     }
     @EventHandler public void death(PlayerDeathEvent e) {
         Player p = e.getEntity();
         String how = e.getDeathMessage();
+        g.ops.hush(p);
         if (g.isCitizen(p)) { e.setKeepInventory(true); e.getDrops().clear(); e.setDroppedExp(0); }
         Player k = p.getKiller();
         JsonObject o = AIGovernor.event("death");
         o.addProperty("player", p.getName());
         o.addProperty("detail", how == null ? p.getName() + " died" : how);
-        o.addProperty("town", g.townAt(p.getLocation()));
+        Location l = p.getLocation(); // who was near enough to see it?
+        o.addProperty("x", l.getBlockX()); o.addProperty("y", l.getBlockY()); o.addProperty("z", l.getBlockZ());
+        o.addProperty("town", g.townAt(l));
         if (k != null && k != p) o.addProperty("killer", k.getName());
         g.send(o);
     }
@@ -150,18 +157,39 @@ final class Events implements Listener {
     }
     @EventHandler(ignoreCancelled = true) public void placed(BlockPlaceEvent e) {
         if (held(e.getPlayer())) { e.setCancelled(true); return; }
+        if (structure(e.getBlock()) && !g.isCitizen(e.getPlayer())) {
+            Material was = e.getBlockReplacedState().getType();
+            if (was == Material.WATER || was.isSolid()) { e.setCancelled(true); return; } // filling in the fountain, doubling a slab
+            // Something of their own in a gap: theirs to take back, until the town rebuilds here.
+            if (!(e.getBlock().getBlockData() instanceof org.bukkit.block.data.Ageable)) g.structures.remove(AIGovernor.key(e.getBlock().getX(), e.getBlock().getY(), e.getBlock().getZ()));
+        }
         if (e.getBlock().getType() == Material.TNT && !g.isCitizen(e.getPlayer())) say(g, "tnt", e.getPlayer(), null);
     }
 
     // ---- keep the town standing ----
     @EventHandler public void boom(EntityExplodeEvent e) { e.blockList().removeIf(this::structure); }
     @EventHandler public void boom(BlockExplodeEvent e) { e.blockList().removeIf(this::structure); }
-    @EventHandler public void burn(BlockBurnEvent e) { if (structure(e.getBlock())) e.setCancelled(true); }
+    @EventHandler public void burn(BlockBurnEvent e) {
+        if (!structure(e.getBlock())) return;
+        e.setCancelled(true);
+        // With nothing to eat it would burn on that spot forever.
+        if (e.getIgnitingBlock() != null && e.getIgnitingBlock().getType() == Material.FIRE) e.getIgnitingBlock().setType(Material.AIR);
+    }
+    @EventHandler public void spread(BlockIgniteEvent e) {
+        if ((e.getCause() == BlockIgniteEvent.IgniteCause.SPREAD || e.getCause() == BlockIgniteEvent.IgniteCause.LAVA) && g.townAt(e.getBlock().getLocation()) != null) e.setCancelled(true);
+    }
+    @EventHandler public void push(BlockPistonExtendEvent e) { if (e.getBlocks().stream().anyMatch(this::structure)) e.setCancelled(true); }
+    @EventHandler public void pull(BlockPistonRetractEvent e) { if (e.getBlocks().stream().anyMatch(this::structure)) e.setCancelled(true); }
+    /** Also keeps water out of a hole, which would otherwise no longer look like one that needs repair. */
+    @EventHandler public void flow(BlockFromToEvent e) { if (structure(e.getToBlock())) e.setCancelled(true); }
+    @EventHandler public void dry(BlockFadeEvent e) { if (e.getBlock().getType() == Material.FARMLAND && structure(e.getBlock())) e.setCancelled(true); }
+    @EventHandler public void scoop(PlayerBucketFillEvent e) { if (structure(e.getBlock())) e.setCancelled(true); }
+    @EventHandler public void pour(PlayerBucketEmptyEvent e) { if (structure(e.getBlock())) e.setCancelled(true); }
     @EventHandler public void trample(EntityChangeBlockEvent e) { if (structure(e.getBlock())) e.setCancelled(true); }
     @EventHandler public void trample(PlayerInteractEvent e) {
         if (e.getAction() == Action.PHYSICAL && e.getClickedBlock() != null && e.getClickedBlock().getType() == Material.FARMLAND && structure(e.getClickedBlock())) e.setCancelled(true);
     }
     @EventHandler public void spawn(CreatureSpawnEvent e) {
-        if (e.getSpawnReason() == CreatureSpawnEvent.SpawnReason.NATURAL && e.getEntity() instanceof Monster && g.townAt(e.getLocation()) != null) e.setCancelled(true);
+        if (e.getSpawnReason() == CreatureSpawnEvent.SpawnReason.NATURAL && e.getEntity() instanceof Enemy && g.townAt(e.getLocation()) != null) e.setCancelled(true);
     }
 }

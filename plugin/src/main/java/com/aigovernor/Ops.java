@@ -6,23 +6,27 @@ import org.bukkit.block.Biome;
 import org.bukkit.block.Block;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.*;
+import org.bukkit.generator.BiomeProvider;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.inventory.meta.LeatherArmorMeta;
 import org.bukkit.scoreboard.*;
+import org.bukkit.util.BoundingBox;
 import org.bukkit.util.Transformation;
 import org.bukkit.util.Vector;
 
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
 /** Every action the brain can take in the world. There is intentionally no "run any command" operation. */
 @SuppressWarnings("deprecation")
 final class Ops {
     private final AIGovernor g;
     final Map<String, List<String>> completions = new HashMap<>();
-    private final Map<UUID, TextDisplay> bubbles = new HashMap<>();
-    private final Map<UUID, Long> bubbleEnd = new HashMap<>();
+    private record Bubble(TextDisplay text, long end) {}
+    private final Map<UUID, Bubble> bubbles = new HashMap<>();
     private final Map<String, Integer> colors = new HashMap<>();
     private final Map<String, Double> scales = new HashMap<>();
 
@@ -40,6 +44,52 @@ final class Ops {
     /** Text from AI or players: no colour codes, no control characters. */
     private static String plain(String t) { return t.replaceAll("[§\\p{Cntrl}]", " ").trim(); }
 
+    /** Runs an operation once the land it touches is loaded. Generating chunks on the spot would freeze the game for seconds. */
+    CompletableFuture<JsonElement> start(String op, JsonObject o) throws Exception {
+        World w = world();
+        if (op.equals("findTown")) {
+            Location spawn = w.getSpawnLocation(); // biomes come from noise, which any thread may read
+            return CompletableFuture.supplyAsync(() -> findTown(w, spawn, o), r -> g.getServer().getScheduler().runTaskAsynchronously(g, r));
+        }
+        List<CompletableFuture<Chunk>> loading = new ArrayList<>();
+        for (long c : touched(op, o)) { int x = (int) c, z = (int) (c >> 32); if (!w.isChunkLoaded(x, z)) loading.add(w.getChunkAtAsyncUrgently(x, z)); }
+        if (loading.isEmpty()) return CompletableFuture.completedFuture(run(op, o));
+        return CompletableFuture.allOf(loading.toArray(new CompletableFuture[0])).thenApply(v -> { try { return run(op, o); } catch (Exception e) { throw new CompletionException(e); } });
+    }
+    /** The chunks an operation is about to touch. */
+    private Set<Long> touched(String op, JsonObject o) {
+        Set<Long> cs = new LinkedHashSet<>();
+        switch (op) {
+            case "prepare": around(cs, i(o, "x"), i(o, "z"), i(o, "r")); break;
+            case "path": {
+                int x1 = i(o, "x1"), z1 = i(o, "z1"), x2 = i(o, "x2"), z2 = i(o, "z2"), n = Math.max(1, Math.max(Math.abs(x2 - x1), Math.abs(z2 - z1)));
+                for (int s = 0; s <= n; s++) around(cs, x1 + Math.round((x2 - x1) * (float) s / n), z1 + Math.round((z2 - z1) * (float) s / n), 1);
+                break;
+            }
+            case "place": case "missing": case "grow": o.getAsJsonArray("blocks").forEach(e -> around(cs, e.getAsJsonArray().get(0).getAsInt(), e.getAsJsonArray().get(2).getAsInt(), 0)); break;
+            case "grave": case "walkTo": case "tp": if (o.has("x")) around(cs, i(o, "x"), i(o, "z"), 1); break;
+            case "event": {
+                AIGovernor.Town t = g.towns.get(o.has("town") ? s(o, "town") : AIGovernor.HOME);
+                if (t != null && s(o, "kind").equals("raid")) around(cs, t.center().getBlockX(), t.center().getBlockZ(), 35);
+                break;
+            }
+            default:
+        }
+        return cs;
+    }
+    private static void around(Set<Long> cs, int x, int z, int r) {
+        for (int cx = (x - r) >> 4; cx <= (x + r) >> 4; cx++) for (int cz = (z - r) >> 4; cz <= (z + r) >> 4; cz++) cs.add(Chunk.getChunkKey(cx, cz));
+    }
+
+    /** Teleports someone even while they carry a speech bubble: the server refuses to move anyone with a passenger. */
+    private boolean move(Player p, Location to) {
+        p.leaveVehicle(); p.eject();
+        boolean ok = p.teleport(to);
+        Bubble b = bubbles.get(p.getUniqueId());
+        if (b != null && b.text.isValid()) { b.text.teleport(p.getEyeLocation()); p.addPassenger(b.text); }
+        return ok;
+    }
+
     JsonElement run(String op, JsonObject o) throws Exception {
         World w = world();
         switch (op) {
@@ -50,6 +100,9 @@ final class Ops {
                     JsonObject c = e.getAsJsonObject();
                     String key = s(c, "name").toLowerCase(Locale.ROOT);
                     now.add(key);
+                    // Someone else already here under a newborn's name must not be taken for that citizen.
+                    Player taken = g.citizens.containsKey(key) ? null : g.getServer().getPlayerExact(key);
+                    if (taken != null) taken.kickPlayer("That name now belongs to a citizen of this town.");
                     g.citizens.put(key, s(c, "town"));
                     scales.put(key, c.get("scale").getAsDouble());
                     colors.put(s(c, "name").toLowerCase(Locale.ROOT), Integer.parseInt(s(c, "color").substring(1), 16));
@@ -58,7 +111,9 @@ final class Ops {
                 g.getServer().getOnlinePlayers().forEach(this::dress);
                 Path dir = g.getDataFolder().toPath();
                 Files.write(dir.resolve("citizens.txt"), now);
+                boolean was = g.internetMode;
                 g.internetMode = o.get("internetMode").getAsBoolean();
+                if (!was) g.getServer().getOnlinePlayers().stream().filter(g::locked).forEach(g::askPassword);
                 if (g.internetMode) Files.writeString(dir.resolve("internet-mode"), "on"); else Files.deleteIfExists(dir.resolve("internet-mode"));
                 completions.clear();
                 for (var e : o.getAsJsonObject("completions").entrySet()) {
@@ -71,7 +126,6 @@ final class Ops {
                 return ok();
             }
             case "expect": g.tickets.put(s(o, "player").toLowerCase(Locale.ROOT), System.currentTimeMillis() + 30000); return ok();
-            case "findTown": return findTown(w, o);
             case "town": {
                 Location c = new Location(w, i(o, "x") + .5, i(o, "y") + 1, i(o, "z") + .5);
                 Location spawn = c.clone().add(4, 0, 5); // beside the fountain; the exact centre is solid stone
@@ -88,8 +142,7 @@ final class Ops {
             case "walkTo": { // put a traveller on the surface when the trail is impassable
                 Player p = player(o);
                 int x = i(o, "x"), z = i(o, "z");
-                p.leaveVehicle();
-                return new JsonPrimitive(p.teleport(new Location(w, x + .5, ground(w, x, z) + 1, z + .5)));
+                return new JsonPrimitive(move(p, new Location(w, x + .5, ground(w, x, z) + 1, z + .5)));
             }
             case "grave": {
                 int x = i(o, "x"), y = i(o, "y"), z = i(o, "z");
@@ -145,28 +198,27 @@ final class Ops {
             case "tell": player(o).sendMessage(s(o, "text").replaceAll("[\\p{Cntrl}&&[^\n]]", "")); return ok();
             case "title": {
                 String a = plain(s(o, "title")), b = plain(s(o, "sub"));
-                for (Player p : g.getServer().getOnlinePlayers()) if (!o.has("player") || p.getName().equals(s(o, "player"))) p.sendTitle("§6" + a, "§f" + b, 10, 70, 20);
+                for (Player p : g.getServer().getOnlinePlayers()) if (!o.has("player") || p.getName().equalsIgnoreCase(s(o, "player"))) p.sendTitle("§6" + a, "§f" + b, 10, 70, 20);
                 return ok();
             }
             case "tp": {
                 Player p = player(o);
                 Player target = o.has("to") ? g.getServer().getPlayerExact(s(o, "to")) : null;
                 if (o.has("to") && target == null) throw new IllegalStateException("target offline");
-                p.leaveVehicle();
-                p.teleport(target != null ? target.getLocation() : new Location(w, i(o, "x") + .5, i(o, "y"), i(o, "z") + .5));
+                move(p, target != null ? target.getLocation() : new Location(w, i(o, "x") + .5, i(o, "y"), i(o, "z") + .5));
+                if (target == null) free(w, p.getBoundingBox()); // the spot may be inside a hillside
                 return ok();
             }
             case "jail": {
-                Player p = player(o);
                 Location cell = new Location(w, i(o, "x") + .5, i(o, "y"), i(o, "z") + .5);
-                g.jailed.put(p.getName().toLowerCase(Locale.ROOT), cell);
-                p.leaveVehicle(); p.teleport(cell);
+                g.jailed.put(s(o, "player").toLowerCase(Locale.ROOT), cell); // leaving just before the verdict doesn't help
+                move(player(o), cell);
                 return ok();
             }
             case "unjail": {
                 g.jailed.remove(s(o, "player").toLowerCase(Locale.ROOT));
                 Player p = g.getServer().getPlayerExact(s(o, "player"));
-                if (p != null && g.spawnOf(p) != null) p.teleport(g.spawnOf(p));
+                if (p != null && g.spawnOf(p) != null) move(p, g.spawnOf(p));
                 return ok();
             }
             case "give": {
@@ -185,7 +237,13 @@ final class Ops {
                 Material m = material(s(o, "item")); int n = i(o, "count");
                 int have = 0;
                 for (ItemStack it : inv.getStorageContents()) if (it != null && it.getType() == m) have += it.getAmount();
-                if (have >= n) inv.removeItem(new ItemStack(m, n));
+                // By kind, not by removeItem(): that skips renamed items, which could then be handed in again and again.
+                if (have >= n) for (int k = 0, left = n; k < inv.getStorageContents().length && left > 0; k++) {
+                    ItemStack it = inv.getItem(k);
+                    if (it == null || it.getType() != m) continue;
+                    int cut = Math.min(left, it.getAmount()); left -= cut;
+                    it.setAmount(it.getAmount() - cut); inv.setItem(k, it.getAmount() > 0 ? it : null);
+                }
                 JsonObject r = new JsonObject(); r.addProperty("ok", have >= n); r.addProperty("have", have);
                 return r;
             }
@@ -230,10 +288,9 @@ final class Ops {
     private static Material material(String n) { Material m = Material.matchMaterial(n); if (m == null || !m.isItem()) throw new IllegalArgumentException("no such item " + n); return m; }
 
     // ---- choosing and shaping land ----
-    private JsonElement findTown(World w, JsonObject o) {
-        boolean second = o.has("x"); // a second town keeps its distance from the first
-        Location from = second ? new Location(w, i(o, "x"), 70, i(o, "z")) : w.getSpawnLocation();
-        if (second) return findNeighbour(w, from);
+    private JsonElement findTown(World w, Location from, JsonObject o) {
+        if (o.has("x")) return findNeighbour(w, new Location(w, i(o, "x"), 70, i(o, "z"))); // a second town keeps its distance from the first
+        BiomeProvider biomes = w.vanillaBiomeProvider();
         Biome[] flat = {Biome.PLAINS, Biome.SUNFLOWER_PLAINS, Biome.MEADOW, Biome.SAVANNA};
         Location best = from; double bestScore = -1;
         for (int[] d : new int[][]{{0, 0}, {500, 0}, {-500, 0}, {0, 500}, {0, -500}}) {
@@ -244,7 +301,7 @@ final class Ops {
             for (int ox = -96; ox <= 96; ox += 48) for (int oz = -96; oz <= 96; oz += 48) {
                 int open = 0, trees = 0, bad = 0;
                 for (int x = -112; x <= 112; x += 16) for (int z = -112; z <= 112; z += 16) {
-                    String b = w.vanillaBiomeProvider().getBiome(w, l.getBlockX() + ox + x, 70, l.getBlockZ() + oz + z).getKey().getKey();
+                    String b = biomes.getBiome(w, l.getBlockX() + ox + x, 70, l.getBlockZ() + oz + z).getKey().getKey();
                     boolean near = Math.abs(x) <= 56 && Math.abs(z) <= 56;
                     if (b.contains("river") || b.contains("ocean") || b.contains("swamp") || b.contains("peak") || b.contains("windswept")) bad += near ? 3 : 1;
                     else if (near && (b.contains("plains") || b.contains("meadow") || b.contains("savanna"))) open++;
@@ -260,20 +317,21 @@ final class Ops {
     }
 
     private JsonElement findNeighbour(World w, Location from) {
+        BiomeProvider biomes = w.vanillaBiomeProvider();
         double best = -1e9; int bx = from.getBlockX() + 240, bz = from.getBlockZ();
         for (int dist = 200; dist <= 380; dist += 45) for (int a = 0; a < 24; a++) {
             int cx = from.getBlockX() + (int) (Math.cos(a * Math.PI / 12) * dist), cz = from.getBlockZ() + (int) (Math.sin(a * Math.PI / 12) * dist);
             double score = -dist / 20.0;
-            for (int x = -56; x <= 56; x += 16) for (int z = -56; z <= 56; z += 16) score += land(w, cx + x, cz + z);
-            for (int k = 1; k < 12; k++) score += Math.min(0, land(w, from.getBlockX() + (cx - from.getBlockX()) * k / 12, from.getBlockZ() + (cz - from.getBlockZ()) * k / 12)) * 2; // a dry road between them
+            for (int x = -56; x <= 56; x += 16) for (int z = -56; z <= 56; z += 16) score += land(biomes, w, cx + x, cz + z);
+            for (int k = 1; k < 12; k++) score += Math.min(0, land(biomes, w, from.getBlockX() + (cx - from.getBlockX()) * k / 12, from.getBlockZ() + (cz - from.getBlockZ()) * k / 12)) * 2; // a dry road between them
             if (score > best) { best = score; bx = cx; bz = cz; }
         }
         JsonObject r = new JsonObject();
         r.addProperty("x", bx); r.addProperty("z", bz); r.addProperty("score", best);
         return r;
     }
-    private static double land(World w, int x, int z) {
-        String b = w.vanillaBiomeProvider().getBiome(w, x, 70, z).getKey().getKey();
+    private static double land(BiomeProvider biomes, World w, int x, int z) {
+        String b = biomes.getBiome(w, x, 70, z).getKey().getKey();
         if (b.contains("river") || b.contains("ocean") || b.contains("swamp")) return -4;
         if (b.contains("peak") || b.contains("windswept") || b.contains("slope")) return -3;
         return b.contains("plains") || b.contains("meadow") || b.contains("savanna") ? 1.5 : 1;
@@ -298,7 +356,20 @@ final class Ops {
             w.getBlockAt(cx + x, y, cz + z).setType(Material.GRASS_BLOCK, false);
             for (int d = 1; d <= 16; d++) { Block b = w.getBlockAt(cx + x, y - d, cz + z); if (b.getType().isSolid()) break; b.setType(Material.DIRT, false); }
         }
+        free(w, new BoundingBox(cx - r, y - 17, cz - r, cx + r + 1, y + 1, cz + r + 1));
         return new JsonPrimitive(y);
+    }
+
+    /** Never wall anyone into the masonry or bury them: whoever is stuck in a block here is lifted to open air. */
+    private void free(World w, BoundingBox area) {
+        for (Entity en : w.getNearbyEntities(area, e -> e instanceof Player)) {
+            Player p = (Player) en;
+            if (p.isDead() || p.getGameMode() == GameMode.SPECTATOR || !w.hasCollisionsIn(p.getBoundingBox().expand(-.05))) continue;
+            Location up = p.getLocation().toCenterLocation(); // the middle of a block, clear of its neighbours
+            up.setY(p.getLocation().getBlockY());
+            for (int k = 0; k < 48 && !(up.getBlock().isPassable() && up.getBlock().getRelative(0, 1, 0).isPassable()); k++) up.add(0, 1, 0);
+            move(p, up);
+        }
     }
 
     private JsonElement path(World w, int x1, int z1, int x2, int z2) {
@@ -320,6 +391,7 @@ final class Ops {
 
     private JsonElement place(World w, JsonObject o) {
         Player by = o.has("by") ? g.getServer().getPlayerExact(s(o, "by")) : null;
+        BoundingBox area = null;
         for (JsonElement e : o.getAsJsonArray("blocks")) {
             JsonArray a = e.getAsJsonArray();
             int x = a.get(0).getAsInt(), y = a.get(1).getAsInt(), z = a.get(2).getAsInt();
@@ -331,15 +403,10 @@ final class Ops {
                 Location c = b.getLocation().add(.5, .5, .5);
                 w.playSound(c, d.getSoundGroup().getPlaceSound(), .6f, 1f);
                 w.spawnParticle(Particle.BLOCK, c, 6, .3, .3, .3, d);
-                // never wall a builder or a visitor into the masonry
-                if (d.getMaterial().isSolid()) for (Entity en : w.getNearbyEntities(c, .8, 2, .8)) {
-                    if (!(en instanceof Player p) || !(p.getLocation().getBlock().equals(b) || p.getEyeLocation().getBlock().equals(b))) continue;
-                    Location up = p.getLocation();
-                    for (int k = 0; k < 24 && !(up.getBlock().isPassable() && up.getBlock().getRelative(0, 1, 0).isPassable()); k++) up.add(0, 1, 0);
-                    p.teleport(up);
-                }
             }
+            area = area == null ? BoundingBox.of(b) : area.union(BoundingBox.of(b));
         }
+        if (area != null) free(w, area);
         if (by != null) by.swingMainHand();
         return ok();
     }
@@ -362,27 +429,27 @@ final class Ops {
     }
 
     private void bubble(Player p, String text) {
-        TextDisplay old = bubbles.remove(p.getUniqueId());
-        if (old != null) old.remove();
+        hush(p);
         TextDisplay t = p.getWorld().spawn(p.getEyeLocation(), TextDisplay.class, d -> {
             d.setText(text); d.setLineWidth(170); d.setBillboard(Display.Billboard.CENTER); d.setPersistent(false);
             d.setBackgroundColor(Color.fromARGB(170, 15, 25, 20));
             Transformation tr = d.getTransformation(); tr.getTranslation().set(0, .55f, 0); tr.getScale().set(.8f); d.setTransformation(tr);
         });
         p.addPassenger(t);
-        bubbles.put(p.getUniqueId(), t);
-        bubbleEnd.put(p.getUniqueId(), System.currentTimeMillis() + 3500 + text.length() * 45L);
+        bubbles.put(p.getUniqueId(), new Bubble(t, System.currentTimeMillis() + 3500 + text.length() * 45L));
     }
+    /** Takes the speech bubble away, for example when its citizen dies or leaves. */
+    void hush(Player p) { Bubble b = bubbles.remove(p.getUniqueId()); if (b != null) b.text.remove(); }
 
     void tick() {
         long now = System.currentTimeMillis();
-        bubbles.entrySet().removeIf(e -> { if (bubbleEnd.getOrDefault(e.getKey(), 0L) > now && e.getValue().isValid()) return false; e.getValue().remove(); return true; });
+        bubbles.entrySet().removeIf(e -> { if (e.getValue().end > now && e.getValue().text.isValid()) return false; e.getValue().text.remove(); return true; });
         for (Player p : g.getServer().getOnlinePlayers()) {
             Location cell = g.jailed.get(p.getName().toLowerCase(Locale.ROOT));
-            if (cell != null && !p.isDead() && (!p.getWorld().equals(cell.getWorld()) || p.getLocation().distanceSquared(cell) > 9)) p.teleport(cell);
+            if (cell != null && !p.isDead() && (!p.getWorld().equals(cell.getWorld()) || p.getLocation().distanceSquared(cell) > 9)) move(p, cell);
         }
     }
-    void cleanup() { bubbles.values().forEach(Entity::remove); }
+    void cleanup() { bubbles.values().forEach(b -> b.text.remove()); }
 
     private void sidebar(Player p, String title, JsonArray lines) {
         Scoreboard b = p.getScoreboard();

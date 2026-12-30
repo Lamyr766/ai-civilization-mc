@@ -1,6 +1,7 @@
 package com.aigovernor;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import org.bukkit.*;
 import org.bukkit.command.Command;
@@ -10,6 +11,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -33,7 +35,7 @@ public final class AIGovernor extends JavaPlugin {
     final Set<UUID> loggedIn = ConcurrentHashMap.newKeySet();
     /** Lower-case name -> cell location. */
     final Map<String, Location> jailed = new ConcurrentHashMap<>();
-    /** Blocks that belong to town buildings. */
+    /** Blocks that belong to town buildings. Main thread only. */
     final Set<Long> structures = new HashSet<>();
     volatile boolean internetMode = false;
 
@@ -63,6 +65,8 @@ public final class AIGovernor extends JavaPlugin {
             () -> getServer().getScheduler().runTask(this, this::announceReady),
             this::brainLost);
         bridge.start();
+        // The launcher may die while the server is still starting, before there is any link to lose.
+        getServer().getScheduler().runTaskLater(this, () -> { if (losses == 0 && !bridge.isUp()) { getLogger().warning("The launcher never came. Closing."); getServer().shutdown(); } }, 120 * 20L);
     }
 
     @Override public void onDisable() { if (bridge != null) bridge.stop(); if (ops != null) ops.cleanup(); }
@@ -70,8 +74,10 @@ public final class AIGovernor extends JavaPlugin {
     /** If the launcher dies, save and close too, so no orphaned server is left holding the port. */
     private void brainLost() {
         getLogger().warning("Lost the launcher. Closing in 45 seconds unless it comes back.");
-        getServer().getScheduler().runTaskLater(this, () -> { if (!bridge.isUp()) getServer().shutdown(); }, 45 * 20L);
+        int n = ++losses; // a later loss starts its own countdown
+        getServer().getScheduler().runTaskLater(this, () -> { if (n == losses && !bridge.isUp()) getServer().shutdown(); }, 45 * 20L);
     }
+    private volatile int losses = 0; // only the bridge thread counts
 
     private void announceReady() {
         World w = getServer().getWorlds().get(0);
@@ -84,14 +90,16 @@ public final class AIGovernor extends JavaPlugin {
     }
 
     private void handle(JsonObject msg) {
+        try {
+            ops.start(msg.get("op").getAsString(), msg).whenComplete((data, e) -> reply(msg, data, e instanceof CompletionException && e.getCause() != null ? e.getCause() : e));
+        } catch (Exception e) { reply(msg, null, e); }
+    }
+    private void reply(JsonObject msg, JsonElement data, Throwable e) {
+        if (!msg.has("id")) return;
         JsonObject reply = event("reply");
         reply.add("id", msg.get("id"));
-        try {
-            reply.add("data", ops.run(msg.get("op").getAsString(), msg));
-        } catch (Exception e) {
-            reply.addProperty("error", String.valueOf(e.getMessage() == null ? e : e.getMessage()));
-        }
-        if (msg.has("id")) send(reply);
+        if (e == null) reply.add("data", data); else reply.addProperty("error", String.valueOf(e.getMessage() == null ? e : e.getMessage()));
+        send(reply);
     }
 
     static JsonObject event(String type) { JsonObject o = new JsonObject(); o.addProperty("t", type); return o; }
@@ -126,23 +134,43 @@ public final class AIGovernor extends JavaPlugin {
         return true;
     }
 
-    private final Map<UUID, Integer> badLogins = new HashMap<>();
+    /** Wrong passwords per address and name, so reconnecting doesn't give more guesses and nobody can lock out an owner elsewhere. */
+    private record Tries(int count, long until) {}
+    private final Map<String, Tries> badLogins = new HashMap<>();
+    private final Set<UUID> checking = new HashSet<>();
+    private static final long HOUR = 3600_000;
+
+    /** Ask for a password, and send away whoever never gives one: they'd hold a slot and someone's name. */
+    void askPassword(Player p) {
+        p.sendMessage(accounts.exists(p.getName()) ? "§eWelcome back. Use /login <password>" : "§ePick a password: /register <password>");
+        getServer().getScheduler().runTaskLater(this, () -> { if (p.isConnected() && locked(p)) p.kickPlayer("You didn't log in. Join again when you're ready."); }, 90 * 20L);
+    }
 
     private void auth(Player p, String what, String[] args) {
         if (!internetMode) { p.sendMessage("§7No password needed on this server."); return; }
         if (!locked(p)) { p.sendMessage("§7You're already logged in."); return; }
         if (args.length != 1 || args[0].length() < 6) { p.sendMessage("§eUse /" + what + " <password> (6+ characters, no spaces)"); return; }
-        String pw = args[0];
+        String pw = args[0], who = (p.getAddress() == null ? "" : p.getAddress().getAddress().getHostAddress()) + " " + p.getName().toLowerCase(Locale.ROOT);
+        long now = System.currentTimeMillis();
+        badLogins.values().removeIf(t -> t.until < now - HOUR);
+        Tries before = badLogins.getOrDefault(who, new Tries(0, now));
+        if (before.until > now) { p.sendMessage("§cToo many wrong passwords. Try again in " + ((before.until - now) / 1000 + 1) + " seconds."); return; }
+        if (!checking.add(p.getUniqueId())) return; // one guess at a time
         getServer().getScheduler().runTaskAsynchronously(this, () -> {
-            boolean ok;
+            Boolean ok;
             try { ok = what.equals("register") ? accounts.register(p.getName(), pw) : accounts.check(p.getName(), pw); }
-            catch (Exception e) { getLogger().warning("Login error: " + e); ok = false; }
-            final boolean good = ok;
+            catch (Exception e) { getLogger().warning("Login error: " + e); ok = null; }
+            final Boolean good = ok;
             getServer().getScheduler().runTask(this, () -> {
-                if (!p.isOnline()) return;
-                if (good) { badLogins.remove(p.getUniqueId()); loggedIn.add(p.getUniqueId()); p.sendMessage("§aWelcome, " + p.getName() + "."); Events.sendJoin(this, p); }
-                else if (what.equals("register")) p.sendMessage("§cThat name is taken. Use /login <password>");
-                else if (badLogins.merge(p.getUniqueId(), 1, Integer::sum) >= 5) { badLogins.remove(p.getUniqueId()); p.kickPlayer("Too many wrong passwords."); }
+                checking.remove(p.getUniqueId());
+                boolean wrong = good != null && !good && what.equals("login");
+                int n = before.count + 1; // counted even if they already left
+                if (wrong) badLogins.put(who, new Tries(n, System.currentTimeMillis() + (n < 5 ? 0 : Math.min(900_000L, 60_000L << Math.min(n - 5, 4)))));
+                if (!p.isConnected()) return;
+                if (good == null) p.sendMessage("§cThat didn't work. Please try again.");
+                else if (good) { badLogins.remove(who); loggedIn.add(p.getUniqueId()); p.sendMessage("§aWelcome, " + p.getName() + "."); Events.sendJoin(this, p); }
+                else if (!wrong) p.sendMessage("§cThat name is taken. Use /login <password>");
+                else if (n >= 5) p.kickPlayer("Too many wrong passwords.");
                 else p.sendMessage("§cWrong password.");
             });
         });

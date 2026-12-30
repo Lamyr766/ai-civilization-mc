@@ -11,21 +11,25 @@ const LOW = [3, 5, 6, 7, 8, 22, 27, 31, 36, 43, 44, 48, 50, 51, 52, 53, 55, 58, 
 const hash = s => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
 
 class Voices {
-  constructor(log) { this.log = log; this.clips = new Map(); this.seq = 0; this.waiting = new Map(); this.state = 'off'; }
+  constructor(log) { this.log = log; this.clips = new Map(); this.seq = 0; this.waiting = new Map(); this.installs = new Map(); this.state = 'off'; }
   get model() { return MODELS[config.language] || MODELS.English; }
   get dir() { return path.join(ROOT, 'runtime', 'voices', this.model.dir); }
   get installed() { return fs.existsSync(path.join(this.dir, 'espeak-ng-data')) && fs.existsSync(path.join(this.dir, this.model.file + '.onnx')); }
-  async install() {
-    const m = this.model, tbz = path.join(os.tmpdir(), m.dir + '.tar.bz2'), tar = tbz.slice(0, -4), to = path.join(ROOT, 'runtime', 'voices');
+  /** Switching voices off and on during the download joins the one that's running. */
+  install() { const k = this.dir; if (!this.installs.has(k)) this.installs.set(k, this.fetch().finally(() => this.installs.delete(k))); return this.installs.get(k); }
+  async fetch() {
+    const m = this.model, dir = this.dir, tbz = path.join(os.tmpdir(), m.dir + '.tar.bz2'), tar = tbz.slice(0, -4), to = dir + '.part';
     this.log('Downloading voices (80 MB, once)...');
     await S.download(`https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/${m.dir}.tar.bz2`, tbz, p => this.log(`Voices ${p}`));
-this.log('Unpacking voices...'); fs.mkdirSync(to, { recursive: true });
-    try { await S.untar(tbz, to); }
-    catch { // some older Windows versions can't open this format, so unpack it in a separate process that can't slow the town
-      await S.run(process.execPath, [path.join(__dirname, 'unpack.js'), tbz, tar], { timeout: 1800000 }); await S.untar(tar, to);
-    }
-    fs.rmSync(tbz, { force: true }); fs.rmSync(tar, { force: true });
-    if (!this.installed) throw new Error('The voices did not unpack correctly.');
+    this.log('Unpacking voices...'); fs.rmSync(to, { recursive: true, force: true }); fs.mkdirSync(to, { recursive: true });
+    try { // to one side first, so closing the launcher halfway can't leave half a voice
+      try { await S.untar(tbz, to); }
+      catch { // some older Windows versions can't open this format, so unpack it in a separate process that can't slow the town
+        await S.run(process.execPath, [path.join(__dirname, 'unpack.js'), tbz, tar], { timeout: 1800000 }); await S.untar(tar, to);
+      }
+      if (!['espeak-ng-data', 'tokens.txt', m.file + '.onnx'].every(f => fs.existsSync(path.join(to, m.dir, f)))) throw new Error('The voices did not unpack correctly.');
+      await S.move(path.join(to, m.dir), dir);
+    } finally { for (const f of [to, tbz, tar]) fs.rmSync(f, { recursive: true, force: true }); }
   }
   async start() {
     this.stop(); const turn = this.turn = {};

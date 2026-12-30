@@ -8,7 +8,7 @@ const rand = a => a[Math.floor(Math.random() * a.length)];
 const WAR_GOAL = 6;
 
 class Realm {
-  constructor(home, rival) { this.sides = { home, rival }; this.bridge = home.town.bridge; this.raid = null; this.busy = new Set(); this.foes = new Set(); for (const s of [home, rival]) { s.crew.realm = this; s.town.realm = this; s.society.realm = this; } }
+  constructor(home, rival) { this.sides = { home, rival }; this.bridge = home.town.bridge; this.raid = null; this.busy = new Map(); this.foes = new Set(); for (const s of [home, rival]) { s.crew.realm = this; s.town.realm = this; s.society.realm = this; } }
   get home() { return this.sides.home.town; }
   get rival() { return this.sides.rival.town; }
   get open() { return config.rival && this.home.ready && this.rival.ready; }
@@ -22,9 +22,11 @@ class Realm {
   brief(id) { if (!this.open) return ''; return ` The neighbouring town is ${this.other(id).town.name}, led by ${this.other(id).town.state.governor}. The two towns are ${this.mood}.`; }
 
   // ---- what a ruler may do today ----
+  /** Is this town's traveller still out? One who was called away before leaving, or has died, doesn't count. */
+  onRoad(id) { const c = this.busy.get(id); if (c && (!this.sides[id].crew.all.includes(c) || !c.away && !c.orders.some(o => ['caravan', 'spy'].includes(o.action)))) this.busy.delete(id); return this.busy.has(id); }
   options(id) {
     if (this.s.war) return ['fight on', 'peace'];
-    const t = this.sides[id].town, o = ['nothing']; if (this.last?.[id] !== 'insult') o.push('insult'); if (t.state.treasury >= 100) o.push('gift'); if (!this.busy.has(id)) o.push('trade', 'spy');
+    const t = this.sides[id].town, o = ['nothing']; if (this.last?.[id] !== 'insult') o.push('insult'); if (t.state.treasury >= 100) o.push('gift'); if (!this.onRoad(id)) o.push('trade', 'spy');
     if (this.s.rel <= -30 && this.home.state.day - this.s.lastWar >= 2) o.push('war'); return o;
   }
   async dawn() {
@@ -46,7 +48,7 @@ class Realm {
   /** Returns a problem to show the player, or null when it's under way. */
   act(id, action) {
     const me = this.sides[id].town, foe = this.other(id).town; if (!this.open) return 'The other town is not settled yet.';
-    if (['trade', 'spy'].includes(action) && this.busy.has(id) && !this.s.war) return 'Your last traveller is still on the road.';
+    if (['trade', 'spy'].includes(action) && this.onRoad(id) && !this.s.war) return 'Your last traveller is still on the road.';
     if (!this.options(id).includes(action)) return action === 'war' ? 'War needs a real grudge (feelings of -30 or worse) and time since the last one.' : `You can choose: ${this.options(id).join(', ')}.`;
     (this.last ||= {})[id] = action;
     switch (action) {
@@ -60,26 +62,28 @@ class Realm {
     return null;
   }
   send(id, action, score, text) {
-    if (this.busy.has(id)) return 'Your envoy is still on the road.';
+    if (this.onRoad(id)) return 'Your envoy is still on the road.';
     const c = this.sides[id].crew.awake().filter(c => c.info.age >= ADULT && c.doing !== 'in jail').map(c => [c, score(c.info) + Math.random()]).sort((a, b) => b[1] - a[1])[0]?.[0]; if (!c) return 'Nobody is free to go.';
-    this.busy.add(id); if (text) this.news(text, 4); c.order(action); return null;
+    this.busy.set(id, c); if (text) this.news(text, 4); c.order(action); return null;
   }
 
   // ---- outcomes of journeys ----
   traded(c) {
-    const id = c.town.id, a = c.town, b = this.other(id).town, kinds = ['wood', 'stone', 'food', 'ore'], give = [...kinds].sort((x, y) => a.state.stock[y] - a.state.stock[x])[0], get = kinds.filter(k => k !== give).sort((x, y) => a.state.stock[x] - a.state.stock[y] || 0)[0];
-    const g = Math.min(80, Math.floor(a.state.stock[give] / 2)), r = Math.min(Math.ceil(g * .6), Math.floor(b.state.stock[get] / 3));
+    const id = c.town.id, a = c.town, b = this.other(id).town, kinds = ['wood', 'stone', 'food', 'ore'], give = [...kinds].sort((x, y) => a.state.stock[y] - a.state.stock[x])[0], get = kinds.filter(k => k !== give && b.state.stock[k] >= 3).sort((x, y) => a.state.stock[x] - a.state.stock[y])[0];
+    if (this.s.war) { this.news(`${b.name} turned ${c.name}'s caravan away.`, 5); return `${b.name} turned me away because of the war`; }
+    const most = Math.min(80, Math.floor(a.state.stock[give] / 2)), r = get ? Math.min(Math.ceil(most * .6), Math.floor(b.state.stock[get] / 3)) : 0, g = Math.min(most, Math.round(r / .6)); // short supplies shrink both sides of the deal
+    if (!g) { this.change(2); return `I found nothing to trade in ${b.name}`; }
     a.state.stock[give] -= g; b.state.stock[give] += g; b.state.stock[get] -= r; a.state.stock[get] += r; a.touch(); b.touch(); this.change(9);
     this.news(`${c.name} traded ${g} ${give} for ${r} ${get} in ${b.name}.`, 5); return `I traded ${g} ${give} for ${r} ${get} in ${b.name}`;
   }
   spied(c) {
-    const id = c.town.id, foe = this.other(id), guards = foe.crew.awake().filter(g => g.bot.entity.position.distanceTo(c.bot.entity.position) < 20).length;
+    const id = c.town.id, foe = this.other(id), report = x => c.town.humanGovernor ? this.bridge.do('tell', { player: c.town.state.governor, text: '§6Your spy: §f' + x }) : c.town.remember(c.town.state.governor, x, 7), guards = foe.crew.awake().filter(g => g.bot.entity.position.distanceTo(c.bot.entity.position) < 20).length;
     if (Math.random() < .25 + guards * .12) {
       this.change(-14); this.news(`${c.name} of ${c.town.name} was caught spying in ${foe.town.name}!`, 8); c.town.rep(c.name, -4);
       const by = foe.society.official; foe.society.line(by, `You just caught ${c.name}, a spy from ${c.town.name}, in your town. Say one sentence to them.`, `Lock ${c.name} up. Let their town wonder.`); return 'caught';
     }
-    if (Math.random() < .5) { const n = Math.min(foe.town.state.treasury, 30 + Math.floor(Math.random() * 40)); foe.town.state.treasury -= n; c.town.state.treasury += n; c.town.touch(); foe.town.touch(); c.town.feed('event', `${c.name} slipped out of ${foe.town.name} with ${n} gold.`); return `I stole ${n} gold from ${foe.town.name} and nobody saw`; }
-    const st = foe.town.state.stock, weak = Object.entries(st).sort((a, b) => a[1] - b[1])[0]; c.town.feed('event', `${c.name} reports that ${foe.town.name} is running low on ${weak[0]} (${Math.round(weak[1])} left).`); c.town.remember(c.town.state.governor, `Our spy says ${foe.town.name} is low on ${weak[0]}`, 7); return `I learned ${foe.town.name} is low on ${weak[0]}`;
+    if (Math.random() < .5) { const n = Math.min(foe.town.state.treasury, 30 + Math.floor(Math.random() * 40)); foe.town.state.treasury -= n; c.town.state.treasury += n; c.town.touch(); foe.town.touch(); c.town.feed('event', `${c.name} slipped out of ${foe.town.name} with ${n} gold.`); report(`${c.name} took ${n} gold from ${foe.town.name}`); return `I stole ${n} gold from ${foe.town.name} and nobody saw`; }
+    const st = foe.town.state.stock, weak = Object.entries(st).sort((a, b) => a[1] - b[1])[0]; c.town.feed('event', `${c.name} reports that ${foe.town.name} is running low on ${weak[0]} (${Math.round(weak[1])} left).`); report(`${c.name} says ${foe.town.name} is low on ${weak[0]}`); return `I learned ${foe.town.name} is low on ${weak[0]}`;
   }
 
   // ---- war ----
