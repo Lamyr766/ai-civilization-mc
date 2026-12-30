@@ -6,6 +6,7 @@ import org.bukkit.block.Biome;
 import org.bukkit.block.Block;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.*;
+import org.bukkit.generator.BiomeProvider;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.inventory.meta.LeatherArmorMeta;
@@ -15,6 +16,8 @@ import org.bukkit.util.Vector;
 
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
 /** Every action the brain can take in the world. There is intentionally no "run any command" operation. */
 @SuppressWarnings("deprecation")
@@ -39,6 +42,43 @@ final class Ops {
     private static JsonElement ok() { return new JsonPrimitive(true); }
     /** Text from AI or players: no colour codes, no control characters. */
     private static String plain(String t) { return t.replaceAll("[§\\p{Cntrl}]", " ").trim(); }
+
+    /** Runs an operation once the land it touches is loaded. Generating chunks on the spot would freeze the game for seconds. */
+    CompletableFuture<JsonElement> start(String op, JsonObject o) throws Exception {
+        World w = world();
+        if (op.equals("findTown")) {
+            Location spawn = w.getSpawnLocation(); // biomes come from noise, which any thread may read
+            return CompletableFuture.supplyAsync(() -> findTown(w, spawn, o), r -> g.getServer().getScheduler().runTaskAsynchronously(g, r));
+        }
+        List<CompletableFuture<Chunk>> loading = new ArrayList<>();
+        for (long c : touched(op, o)) { int x = (int) c, z = (int) (c >> 32); if (!w.isChunkLoaded(x, z)) loading.add(w.getChunkAtAsync(x, z)); }
+        if (loading.isEmpty()) return CompletableFuture.completedFuture(run(op, o));
+        return CompletableFuture.allOf(loading.toArray(new CompletableFuture[0])).thenApply(v -> { try { return run(op, o); } catch (Exception e) { throw new CompletionException(e); } });
+    }
+    /** The chunks an operation is about to touch. */
+    private Set<Long> touched(String op, JsonObject o) {
+        Set<Long> cs = new LinkedHashSet<>();
+        switch (op) {
+            case "prepare": around(cs, i(o, "x"), i(o, "z"), i(o, "r")); break;
+            case "path": {
+                int x1 = i(o, "x1"), z1 = i(o, "z1"), x2 = i(o, "x2"), z2 = i(o, "z2"), n = Math.max(1, Math.max(Math.abs(x2 - x1), Math.abs(z2 - z1)));
+                for (int s = 0; s <= n; s++) around(cs, x1 + Math.round((x2 - x1) * (float) s / n), z1 + Math.round((z2 - z1) * (float) s / n), 1);
+                break;
+            }
+            case "place": case "missing": case "grow": o.getAsJsonArray("blocks").forEach(e -> around(cs, e.getAsJsonArray().get(0).getAsInt(), e.getAsJsonArray().get(2).getAsInt(), 0)); break;
+            case "grave": case "walkTo": case "tp": if (o.has("x")) around(cs, i(o, "x"), i(o, "z"), 1); break;
+            case "event": {
+                AIGovernor.Town t = g.towns.get(o.has("town") ? s(o, "town") : AIGovernor.HOME);
+                if (t != null && s(o, "kind").equals("raid")) around(cs, t.center().getBlockX(), t.center().getBlockZ(), 35);
+                break;
+            }
+            default:
+        }
+        return cs;
+    }
+    private static void around(Set<Long> cs, int x, int z, int r) {
+        for (int cx = (x - r) >> 4; cx <= (x + r) >> 4; cx++) for (int cz = (z - r) >> 4; cz <= (z + r) >> 4; cz++) cs.add(Chunk.getChunkKey(cx, cz));
+    }
 
     /** Teleports someone even while they carry a speech bubble: the server refuses to move anyone with a passenger. */
     private boolean move(Player p, Location to) {
@@ -80,7 +120,6 @@ final class Ops {
                 return ok();
             }
             case "expect": g.tickets.put(s(o, "player").toLowerCase(Locale.ROOT), System.currentTimeMillis() + 30000); return ok();
-            case "findTown": return findTown(w, o);
             case "town": {
                 Location c = new Location(w, i(o, "x") + .5, i(o, "y") + 1, i(o, "z") + .5);
                 Location spawn = c.clone().add(4, 0, 5); // beside the fountain; the exact centre is solid stone
@@ -236,10 +275,9 @@ final class Ops {
     private static Material material(String n) { Material m = Material.matchMaterial(n); if (m == null || !m.isItem()) throw new IllegalArgumentException("no such item " + n); return m; }
 
     // ---- choosing and shaping land ----
-    private JsonElement findTown(World w, JsonObject o) {
-        boolean second = o.has("x"); // a second town keeps its distance from the first
-        Location from = second ? new Location(w, i(o, "x"), 70, i(o, "z")) : w.getSpawnLocation();
-        if (second) return findNeighbour(w, from);
+    private JsonElement findTown(World w, Location from, JsonObject o) {
+        if (o.has("x")) return findNeighbour(w, new Location(w, i(o, "x"), 70, i(o, "z"))); // a second town keeps its distance from the first
+        BiomeProvider biomes = w.vanillaBiomeProvider();
         Biome[] flat = {Biome.PLAINS, Biome.SUNFLOWER_PLAINS, Biome.MEADOW, Biome.SAVANNA};
         Location best = from; double bestScore = -1;
         for (int[] d : new int[][]{{0, 0}, {500, 0}, {-500, 0}, {0, 500}, {0, -500}}) {
@@ -250,7 +288,7 @@ final class Ops {
             for (int ox = -96; ox <= 96; ox += 48) for (int oz = -96; oz <= 96; oz += 48) {
                 int open = 0, trees = 0, bad = 0;
                 for (int x = -112; x <= 112; x += 16) for (int z = -112; z <= 112; z += 16) {
-                    String b = w.vanillaBiomeProvider().getBiome(w, l.getBlockX() + ox + x, 70, l.getBlockZ() + oz + z).getKey().getKey();
+                    String b = biomes.getBiome(w, l.getBlockX() + ox + x, 70, l.getBlockZ() + oz + z).getKey().getKey();
                     boolean near = Math.abs(x) <= 56 && Math.abs(z) <= 56;
                     if (b.contains("river") || b.contains("ocean") || b.contains("swamp") || b.contains("peak") || b.contains("windswept")) bad += near ? 3 : 1;
                     else if (near && (b.contains("plains") || b.contains("meadow") || b.contains("savanna"))) open++;
@@ -266,20 +304,21 @@ final class Ops {
     }
 
     private JsonElement findNeighbour(World w, Location from) {
+        BiomeProvider biomes = w.vanillaBiomeProvider();
         double best = -1e9; int bx = from.getBlockX() + 240, bz = from.getBlockZ();
         for (int dist = 200; dist <= 380; dist += 45) for (int a = 0; a < 24; a++) {
             int cx = from.getBlockX() + (int) (Math.cos(a * Math.PI / 12) * dist), cz = from.getBlockZ() + (int) (Math.sin(a * Math.PI / 12) * dist);
             double score = -dist / 20.0;
-            for (int x = -56; x <= 56; x += 16) for (int z = -56; z <= 56; z += 16) score += land(w, cx + x, cz + z);
-            for (int k = 1; k < 12; k++) score += Math.min(0, land(w, from.getBlockX() + (cx - from.getBlockX()) * k / 12, from.getBlockZ() + (cz - from.getBlockZ()) * k / 12)) * 2; // a dry road between them
+            for (int x = -56; x <= 56; x += 16) for (int z = -56; z <= 56; z += 16) score += land(biomes, w, cx + x, cz + z);
+            for (int k = 1; k < 12; k++) score += Math.min(0, land(biomes, w, from.getBlockX() + (cx - from.getBlockX()) * k / 12, from.getBlockZ() + (cz - from.getBlockZ()) * k / 12)) * 2; // a dry road between them
             if (score > best) { best = score; bx = cx; bz = cz; }
         }
         JsonObject r = new JsonObject();
         r.addProperty("x", bx); r.addProperty("z", bz); r.addProperty("score", best);
         return r;
     }
-    private static double land(World w, int x, int z) {
-        String b = w.vanillaBiomeProvider().getBiome(w, x, 70, z).getKey().getKey();
+    private static double land(BiomeProvider biomes, World w, int x, int z) {
+        String b = biomes.getBiome(w, x, 70, z).getKey().getKey();
         if (b.contains("river") || b.contains("ocean") || b.contains("swamp")) return -4;
         if (b.contains("peak") || b.contains("windswept") || b.contains("slope")) return -3;
         return b.contains("plains") || b.contains("meadow") || b.contains("savanna") ? 1.5 : 1;

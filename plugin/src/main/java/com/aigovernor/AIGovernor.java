@@ -1,6 +1,7 @@
 package com.aigovernor;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import org.bukkit.*;
 import org.bukkit.command.Command;
@@ -10,6 +11,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -84,14 +86,16 @@ public final class AIGovernor extends JavaPlugin {
     }
 
     private void handle(JsonObject msg) {
+        try {
+            ops.start(msg.get("op").getAsString(), msg).whenComplete((data, e) -> reply(msg, data, e instanceof CompletionException && e.getCause() != null ? e.getCause() : e));
+        } catch (Exception e) { reply(msg, null, e); }
+    }
+    private void reply(JsonObject msg, JsonElement data, Throwable e) {
+        if (!msg.has("id")) return;
         JsonObject reply = event("reply");
         reply.add("id", msg.get("id"));
-        try {
-            reply.add("data", ops.run(msg.get("op").getAsString(), msg));
-        } catch (Exception e) {
-            reply.addProperty("error", String.valueOf(e.getMessage() == null ? e : e.getMessage()));
-        }
-        if (msg.has("id")) send(reply);
+        if (e == null) reply.add("data", data); else reply.addProperty("error", String.valueOf(e.getMessage() == null ? e : e.getMessage()));
+        send(reply);
     }
 
     static JsonObject event(String type) { JsonObject o = new JsonObject(); o.addProperty("t", type); return o; }
