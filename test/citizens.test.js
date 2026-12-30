@@ -115,3 +115,14 @@ test('only logs that can be reached from the ground are worth cutting', () => {
   const { c, b } = make(); for (let y = 65; y < 80; y++) log(b, 3, y, 0); const p = new Vec3(3, 64, 0); b.blocks.set(String(p), { name: 'dirt', type: 9, boundingBox: 'block', position: p });
   assert.ok(c.low(new Vec3(3, 65, 0))); assert.ok(c.low(new Vec3(3, 70, 0))); assert.ok(!c.low(new Vec3(3, 75, 0)));
 });
+test('no route dives off a cliff, even with water far below', () => {
+  const { c, b } = make(), reg = b.registry = require('prismarine-registry')('1.21.1'), Block = require('prismarine-block')(reg), Move = require('mineflayer-pathfinder/lib/move'), AStar = require('mineflayer-pathfinder/lib/astar');
+  // high ground up to x = 4, then a lake seventy blocks down
+  b.blockAt = p => { p = p.floored(); const k = p.x <= 4 ? (p.y <= 90 ? 'stone' : 'air') : p.y <= 15 ? 'stone' : p.y <= 20 ? 'water' : 'air', x = Block.fromStateId(reg.blocksByName[k].defaultState, 0); x.position = p; return x; };
+  b.game = { minY: -64 }; b.entity.effects = {}; b.pathfinder.bestHarvestTool = () => null; let m; b.pathfinder.setMovements = x => { m = x; }; c.setup(b);
+  const plan = new AStar(new Move(0, 91, 0, 0, 0), m, new goals.GoalNearXZ(12, 0, 2), 1500, 1500).compute(); let y = 91; for (const n of plan.path) { assert.ok(y - n.y <= 5, `a drop from ${y} to ${n.y}`); y = n.y; }
+});
+test('a citizen losing to a monster eats, even in wartime', { timeout: 20000 }, async () => {
+  const { c, b, t, crew, bridge } = make(); crew.realm = { s: { war: {} }, isEnemy: () => false }; b.health = 5; bridge.op = async (op, a) => { bridge.calls.push([op, a]); if (op === 'heal') b.health = 20; return true; };
+  b.entities[7] = { id: 7, name: 'zombie', type: 'hostile', hp: 3, height: 1.9, position: new Vec3(1, 64, 1) }; const food = t.state.stock.food; assert.equal(await c.fight(e => c.hostile(e), 8, 9000), 1); assert.equal(b.health, 20); assert.equal(t.state.stock.food, food - 1);
+});

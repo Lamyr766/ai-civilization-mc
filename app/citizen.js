@@ -53,7 +53,7 @@ class Citizen {
   }
   setup(bot) {
     const m = new Paths(bot), inTown = b => this.crew.protectedAt(b.position) ? 100 : 0;
-    m.allowParkour = false; m.maxDropDown = 4; m.allow1by1towers = true; m.liquidCost = 12;
+    m.allowParkour = false; m.maxDropDown = 4; m.infiniteLiquidDropdownDistance = false; /* diving off a cliff into water below too often misses the water */ m.allow1by1towers = true; m.liquidCost = 12;
     m.exclusionAreasBreak = [inTown]; m.exclusionAreasPlace = [inTown];
     bot.pathfinder.setMovements(m); bot.pathfinder.thinkTimeout = 4000; bot.pathfinder.tickTimeout = 8;
     this.bridge.do('kit', { player: this.name, items: this.child ? ['wooden_hoe'] : KIT });
@@ -308,7 +308,7 @@ class Citizen {
           if (i > 15 && !hits) break; // can't get to it
           if (e.position.distanceTo(this.bot.entity.position) < 3.4) { await this.bot.lookAt(e.position.offset(0, (e.height || 1) * .7, 0), true).catch(() => {}); if (!this.ok()) break; this.bot.attack(e); hits++; }
           await wait(650);
-          if (this.ok() && this.bot.health < 8 && !this.crew.realm?.s.war) await this.needs(); // a bite to eat between blows
+          if (this.ok() && this.bot.health < 8 && !this.enemy(e)) await this.needs(); // a bite to eat between blows, but not in a duel
         }
         if (!this.bot) break; if (!this.bot.entities[e.id]) { if (hits) kills++; } else if (!hits) given.add(e.id);
       }
