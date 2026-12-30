@@ -51,7 +51,7 @@ final class Ops {
             return CompletableFuture.supplyAsync(() -> findTown(w, spawn, o), r -> g.getServer().getScheduler().runTaskAsynchronously(g, r));
         }
         List<CompletableFuture<Chunk>> loading = new ArrayList<>();
-        for (long c : touched(op, o)) { int x = (int) c, z = (int) (c >> 32); if (!w.isChunkLoaded(x, z)) loading.add(w.getChunkAtAsync(x, z)); }
+        for (long c : touched(op, o)) { int x = (int) c, z = (int) (c >> 32); if (!w.isChunkLoaded(x, z)) loading.add(w.getChunkAtAsyncUrgently(x, z)); }
         if (loading.isEmpty()) return CompletableFuture.completedFuture(run(op, o));
         return CompletableFuture.allOf(loading.toArray(new CompletableFuture[0])).thenApply(v -> { try { return run(op, o); } catch (Exception e) { throw new CompletionException(e); } });
     }
