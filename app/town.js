@@ -106,7 +106,8 @@ class Town extends EventEmitter {
       fs.copyFileSync(this.file, path.join(DATA, `${this.id}-old-${Date.now()}.json`));
       this.state = this.fresh(worldId); this.feed('system', 'New world found, so a new town begins. The old town was archived.');
     }
-    this.state.worldId = worldId;
+    this.state.worldId = worldId; this.failed = {};
+    const built = this.state.projects; if (!built.some(p => p.type === 'jail' && p.done) && built.every(p => ['plaza', 'jail'].includes(p.type))) { this.state.center = null; this.state.projects = []; } // founding was cut short
     if (!this.state.center) await this.found(near);
     const c = this.state.center;
     await b.op('town', { ...c, radius: BP.TOWN_RADIUS, town: this.id });
@@ -140,7 +141,7 @@ class Town extends EventEmitter {
   }
   completions() {
     const names = [...this.roster, ...(this.realm?.open ? this.realm.rival.roster : [])].map(c => c.name);
-    return { visit: names, pay: names, buy: Object.keys(SHOP), enact: Object.keys(LAWS), repeal: Object.keys(LAWS), project: Object.keys(BP.SLOTS).concat('home'), vote: this.roster.map(c => c.name), family: names, envoy: ['gift', 'trade', 'spy', 'insult', 'war', 'peace'], deliver: ['1', '2', '3'] };
+    return { visit: names, pay: this.roster.map(c => c.name), buy: Object.keys(SHOP), enact: Object.keys(LAWS), repeal: Object.keys(LAWS), project: Object.keys(BP.SLOTS).concat('home'), vote: this.roster.map(c => c.name), family: names, envoy: ['gift', 'trade', 'spy', 'insult', 'war', 'peace'], deliver: ['1', '2', '3'] };
   }
   clock(s) {
     this.time = s.time; this.storm = s.storm; this.tps = s.tps;
@@ -183,13 +184,14 @@ class Town extends EventEmitter {
   }
   async nextProject() {
     if (this.active || this.planning) return this.active;
-    const open = this.options(); if (!open.length) return null;
+    const can = this.options(), open = can.filter(t => !(this.failed?.[t] > Date.now())); if (!open.length) return null;
     let type = open.includes(this.state.wish) ? this.state.wish : null;
     if (!type || !this.state.projects.some(p => p.type === 'storehouse')) {
       const n = {}; type = (this.main ? BP.ORDER : BP.RAVEN_ORDER).find(t => { n[t] = (n[t] || 0) + 1; return open.includes(t) && this.state.projects.filter(p => p.type === t).length < n[t]; }) || open[0];
     }
     this.planning = true;
-    try { this.state.wish = null; const p = await this.plan(type); this.news(`Work begins on ${this.label(p)}.`); return p; }
+    try { const p = await this.plan(type); if (type === this.state.wish || !can.includes(this.state.wish)) this.state.wish = null; this.news(`Work begins on ${this.label(p)}.`); return p; }
+    catch (e) { (this.failed ||= {})[type] = Date.now() + 3 * 60000; throw e; } // build something else meanwhile
     finally { this.planning = false; }
   }
   /** Give a builder the next few blocks, paid from the stockpile. Returns null when there's nothing to do or pay with. */
@@ -197,6 +199,7 @@ class Town extends EventEmitter {
     const broken = this.state.projects.find(p => p.repairs.length), p = broken || this.active;
     if (!p) return null;
     const all = this.absolute(p), out = [], st = this.state.stock;
+    if (!broken && p.placed >= all.length) { this.finish(p); return null; } // the last block was laid just before a restart
     while (out.length < n) {
       const i = broken ? p.repairs[0] : p.placed;
       if (i === undefined || i >= all.length) break;
@@ -211,7 +214,7 @@ class Town extends EventEmitter {
   finish(p, by) {
     if (p.done || p.placed < this.size(p)) return;
     p.done = true; this.short = null;
-    this.news(`${this.label(p)} is finished! ${by} laid the last block.`, 6); this.rep(by, 3); this.bridge.do('event', { kind: 'festival', town: this.id });
+    this.news(`${this.label(p)} is finished!${by ? ` ${by} laid the last block.` : ''}`, 6); if (by) this.rep(by, 3); this.bridge.do('event', { kind: 'festival', town: this.id });
   }
   async inspect() { // find holes in finished buildings
     for (const p of this.state.projects.filter(p => p.done)) {
