@@ -21,8 +21,8 @@ import java.util.*;
 final class Ops {
     private final AIGovernor g;
     final Map<String, List<String>> completions = new HashMap<>();
-    private final Map<UUID, TextDisplay> bubbles = new HashMap<>();
-    private final Map<UUID, Long> bubbleEnd = new HashMap<>();
+    private record Bubble(TextDisplay text, long end) {}
+    private final Map<UUID, Bubble> bubbles = new HashMap<>();
     private final Map<String, Integer> colors = new HashMap<>();
     private final Map<String, Double> scales = new HashMap<>();
 
@@ -39,6 +39,15 @@ final class Ops {
     private static JsonElement ok() { return new JsonPrimitive(true); }
     /** Text from AI or players: no colour codes, no control characters. */
     private static String plain(String t) { return t.replaceAll("[§\\p{Cntrl}]", " ").trim(); }
+
+    /** Teleports someone even while they carry a speech bubble: the server refuses to move anyone with a passenger. */
+    private boolean move(Player p, Location to) {
+        p.leaveVehicle(); p.eject();
+        boolean ok = p.teleport(to);
+        Bubble b = bubbles.get(p.getUniqueId());
+        if (b != null && b.text.isValid()) { b.text.teleport(p.getEyeLocation()); p.addPassenger(b.text); }
+        return ok;
+    }
 
     JsonElement run(String op, JsonObject o) throws Exception {
         World w = world();
@@ -88,8 +97,7 @@ final class Ops {
             case "walkTo": { // put a traveller on the surface when the trail is impassable
                 Player p = player(o);
                 int x = i(o, "x"), z = i(o, "z");
-                p.leaveVehicle();
-                return new JsonPrimitive(p.teleport(new Location(w, x + .5, ground(w, x, z) + 1, z + .5)));
+                return new JsonPrimitive(move(p, new Location(w, x + .5, ground(w, x, z) + 1, z + .5)));
             }
             case "grave": {
                 int x = i(o, "x"), y = i(o, "y"), z = i(o, "z");
@@ -145,28 +153,26 @@ final class Ops {
             case "tell": player(o).sendMessage(s(o, "text").replaceAll("[\\p{Cntrl}&&[^\n]]", "")); return ok();
             case "title": {
                 String a = plain(s(o, "title")), b = plain(s(o, "sub"));
-                for (Player p : g.getServer().getOnlinePlayers()) if (!o.has("player") || p.getName().equals(s(o, "player"))) p.sendTitle("§6" + a, "§f" + b, 10, 70, 20);
+                for (Player p : g.getServer().getOnlinePlayers()) if (!o.has("player") || p.getName().equalsIgnoreCase(s(o, "player"))) p.sendTitle("§6" + a, "§f" + b, 10, 70, 20);
                 return ok();
             }
             case "tp": {
                 Player p = player(o);
                 Player target = o.has("to") ? g.getServer().getPlayerExact(s(o, "to")) : null;
                 if (o.has("to") && target == null) throw new IllegalStateException("target offline");
-                p.leaveVehicle();
-                p.teleport(target != null ? target.getLocation() : new Location(w, i(o, "x") + .5, i(o, "y"), i(o, "z") + .5));
+                move(p, target != null ? target.getLocation() : new Location(w, i(o, "x") + .5, i(o, "y"), i(o, "z") + .5));
                 return ok();
             }
             case "jail": {
-                Player p = player(o);
                 Location cell = new Location(w, i(o, "x") + .5, i(o, "y"), i(o, "z") + .5);
-                g.jailed.put(p.getName().toLowerCase(Locale.ROOT), cell);
-                p.leaveVehicle(); p.teleport(cell);
+                g.jailed.put(s(o, "player").toLowerCase(Locale.ROOT), cell); // leaving just before the verdict doesn't help
+                move(player(o), cell);
                 return ok();
             }
             case "unjail": {
                 g.jailed.remove(s(o, "player").toLowerCase(Locale.ROOT));
                 Player p = g.getServer().getPlayerExact(s(o, "player"));
-                if (p != null && g.spawnOf(p) != null) p.teleport(g.spawnOf(p));
+                if (p != null && g.spawnOf(p) != null) move(p, g.spawnOf(p));
                 return ok();
             }
             case "give": {
@@ -336,7 +342,7 @@ final class Ops {
                     if (!(en instanceof Player p) || !(p.getLocation().getBlock().equals(b) || p.getEyeLocation().getBlock().equals(b))) continue;
                     Location up = p.getLocation();
                     for (int k = 0; k < 24 && !(up.getBlock().isPassable() && up.getBlock().getRelative(0, 1, 0).isPassable()); k++) up.add(0, 1, 0);
-                    p.teleport(up);
+                    move(p, up);
                 }
             }
         }
@@ -362,27 +368,27 @@ final class Ops {
     }
 
     private void bubble(Player p, String text) {
-        TextDisplay old = bubbles.remove(p.getUniqueId());
-        if (old != null) old.remove();
+        hush(p);
         TextDisplay t = p.getWorld().spawn(p.getEyeLocation(), TextDisplay.class, d -> {
             d.setText(text); d.setLineWidth(170); d.setBillboard(Display.Billboard.CENTER); d.setPersistent(false);
             d.setBackgroundColor(Color.fromARGB(170, 15, 25, 20));
             Transformation tr = d.getTransformation(); tr.getTranslation().set(0, .55f, 0); tr.getScale().set(.8f); d.setTransformation(tr);
         });
         p.addPassenger(t);
-        bubbles.put(p.getUniqueId(), t);
-        bubbleEnd.put(p.getUniqueId(), System.currentTimeMillis() + 3500 + text.length() * 45L);
+        bubbles.put(p.getUniqueId(), new Bubble(t, System.currentTimeMillis() + 3500 + text.length() * 45L));
     }
+    /** Takes the speech bubble away, for example when its citizen dies or leaves. */
+    void hush(Player p) { Bubble b = bubbles.remove(p.getUniqueId()); if (b != null) b.text.remove(); }
 
     void tick() {
         long now = System.currentTimeMillis();
-        bubbles.entrySet().removeIf(e -> { if (bubbleEnd.getOrDefault(e.getKey(), 0L) > now && e.getValue().isValid()) return false; e.getValue().remove(); return true; });
+        bubbles.entrySet().removeIf(e -> { if (e.getValue().end > now && e.getValue().text.isValid()) return false; e.getValue().text.remove(); return true; });
         for (Player p : g.getServer().getOnlinePlayers()) {
             Location cell = g.jailed.get(p.getName().toLowerCase(Locale.ROOT));
-            if (cell != null && !p.isDead() && (!p.getWorld().equals(cell.getWorld()) || p.getLocation().distanceSquared(cell) > 9)) p.teleport(cell);
+            if (cell != null && !p.isDead() && (!p.getWorld().equals(cell.getWorld()) || p.getLocation().distanceSquared(cell) > 9)) move(p, cell);
         }
     }
-    void cleanup() { bubbles.values().forEach(Entity::remove); }
+    void cleanup() { bubbles.values().forEach(b -> b.text.remove()); }
 
     private void sidebar(Player p, String title, JsonArray lines) {
         Scoreboard b = p.getScoreboard();

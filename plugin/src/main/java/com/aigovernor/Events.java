@@ -67,6 +67,7 @@ final class Events implements Listener {
     }
     @EventHandler public void quit(PlayerQuitEvent e) {
         Player p = e.getPlayer();
+        g.ops.hush(p);
         if (g.isCitizen(p)) { e.setQuitMessage(null); return; }
         if (!g.locked(p)) say(g, "quit", p, null);
         g.loggedIn.remove(p.getUniqueId());
@@ -104,6 +105,7 @@ final class Events implements Listener {
     @EventHandler public void death(PlayerDeathEvent e) {
         Player p = e.getEntity();
         String how = e.getDeathMessage();
+        g.ops.hush(p);
         if (g.isCitizen(p)) { e.setKeepInventory(true); e.getDrops().clear(); e.setDroppedExp(0); }
         Player k = p.getKiller();
         JsonObject o = AIGovernor.event("death");
