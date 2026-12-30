@@ -11,6 +11,7 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.inventory.meta.LeatherArmorMeta;
 import org.bukkit.scoreboard.*;
+import org.bukkit.util.BoundingBox;
 import org.bukkit.util.Transformation;
 import org.bukkit.util.Vector;
 
@@ -354,7 +355,20 @@ final class Ops {
             w.getBlockAt(cx + x, y, cz + z).setType(Material.GRASS_BLOCK, false);
             for (int d = 1; d <= 16; d++) { Block b = w.getBlockAt(cx + x, y - d, cz + z); if (b.getType().isSolid()) break; b.setType(Material.DIRT, false); }
         }
+        free(w, new BoundingBox(cx - r, y - 17, cz - r, cx + r + 1, y + 1, cz + r + 1));
         return new JsonPrimitive(y);
+    }
+
+    /** Never wall anyone into the masonry or bury them: whoever is stuck in a block here is lifted to open air. */
+    private void free(World w, BoundingBox area) {
+        for (Entity en : w.getNearbyEntities(area, e -> e instanceof Player)) {
+            Player p = (Player) en;
+            if (p.isDead() || p.getGameMode() == GameMode.SPECTATOR || !w.hasCollisionsIn(p.getBoundingBox().expand(-.05))) continue;
+            Location up = p.getLocation().toCenterLocation(); // the middle of a block, clear of its neighbours
+            up.setY(p.getLocation().getBlockY());
+            for (int k = 0; k < 48 && !(up.getBlock().isPassable() && up.getBlock().getRelative(0, 1, 0).isPassable()); k++) up.add(0, 1, 0);
+            move(p, up);
+        }
     }
 
     private JsonElement path(World w, int x1, int z1, int x2, int z2) {
@@ -376,6 +390,7 @@ final class Ops {
 
     private JsonElement place(World w, JsonObject o) {
         Player by = o.has("by") ? g.getServer().getPlayerExact(s(o, "by")) : null;
+        BoundingBox area = null;
         for (JsonElement e : o.getAsJsonArray("blocks")) {
             JsonArray a = e.getAsJsonArray();
             int x = a.get(0).getAsInt(), y = a.get(1).getAsInt(), z = a.get(2).getAsInt();
@@ -387,15 +402,10 @@ final class Ops {
                 Location c = b.getLocation().add(.5, .5, .5);
                 w.playSound(c, d.getSoundGroup().getPlaceSound(), .6f, 1f);
                 w.spawnParticle(Particle.BLOCK, c, 6, .3, .3, .3, d);
-                // never wall a builder or a visitor into the masonry
-                if (d.getMaterial().isSolid()) for (Entity en : w.getNearbyEntities(c, .8, 2, .8)) {
-                    if (!(en instanceof Player p) || !(p.getLocation().getBlock().equals(b) || p.getEyeLocation().getBlock().equals(b))) continue;
-                    Location up = p.getLocation();
-                    for (int k = 0; k < 24 && !(up.getBlock().isPassable() && up.getBlock().getRelative(0, 1, 0).isPassable()); k++) up.add(0, 1, 0);
-                    move(p, up);
-                }
             }
+            area = area == null ? BoundingBox.of(b) : area.union(BoundingBox.of(b));
         }
+        if (area != null) free(w, area);
         if (by != null) by.swingMainHand();
         return ok();
     }
