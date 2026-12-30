@@ -11,7 +11,9 @@ class Society {
   constructor(town, crew) {
     this.town = town; this.crew = crew; this.bridge = town.bridge;
     this.court = []; this.trial = null; this.lastCharge = new Map(); this.lastReply = new Map(); this.greeted = new Map();
-    town.on('dawn', () => this.dawn().catch(e => console.error('dawn', e.message)));
+    this.morning = Promise.resolve(); this.delivering = new Set();
+    town.on('dawn', () => { this.morning = this.morning.then(() => this.dawn()).catch(e => console.error('dawn', e.message)); });
+    town.on('prisoner', n => { const c = crew.get(n), ms = town.known(n).jailUntil - Date.now(); if (c && ms > 0 && c.doing !== 'in jail' && !c.orders.some(o => o.action === 'jail')) c.order('jail', null, ms / 60000); });
     if (!town.main) return; // the other town has its own life, but players are citizens here
     const b = this.bridge, on = (t, f) => b.on(t, m => { if (town.ready) Promise.resolve(f.call(this, m)).catch(e => console.error(t, e.message)); });
     on('join', this.onJoin); on('quit', m => { this.town.feed('system', `${m.player} left.`); clearTimeout(this.greeted.get(low(m.player))); });
@@ -43,7 +45,8 @@ class Society {
     this.town.feed('chat', text, name); if (c) this.town.emit('speech', { c, text });
   }
   /** Whoever speaks for the law: the Governor, or the most respected citizen when a human holds office. */
-  get official() { const t = this.town; return this.who(t.state.governor) || this.adults.map(c => [c, t.person(c.name).rep]).sort((a, b) => b[1] - a[1])[0][0]; }
+  get official() { return this.who(this.town.state.governor) || this.respected()[0]; }
+  respected(...except) { const t = this.town; return this.adults.filter(c => !except.includes(c.name)).sort((a, b) => t.person(b.name).rep - t.person(a.name).rep); }
 
   brief(c) {
     const t = this.town, s = t.state, p = t.person(c.name), beliefs = t.mind(c.name).beliefs;
@@ -57,7 +60,7 @@ class Society {
 
   // ---- talking with players ----
   onJoin(m) {
-    const t = this.town, p = t.known(m.player), back = !!p; t.person(m.player);
+    const t = this.town, p = t.known(m.player), back = !!p; t.person(m.player, true);
     t.feed('system', `${m.player} arrived.`);
     if (p?.jailUntil > Date.now()) return t.holdPrisoner(m.player);
     this.bridge.do('title', { player: m.player, title: back ? 'Welcome back' : 'Welcome to town', sub: `Governor ${t.state.governor}, day ${t.state.day}` });
@@ -87,7 +90,7 @@ class Society {
         obj({ say: str(220), feeling: int(-3, 3), action: pick('none', 'follow', 'come', ...(me.age < 16 || !t.main ? [] : ['chop', 'mine', 'farm', 'build', 'patrol'])) }), 110);
       if (!a.say) throw new Error('empty');
       this.voice(c.name, a.say);
-      t.relate(c.name, player, a.feeling * 2); if (a.feeling) t.rep(player, Math.sign(a.feeling) * .5);
+      t.relate(c.name, player, a.feeling * 2); if (a.feeling < 0 || p.rep < 60) t.rep(player, Math.sign(a.feeling) * .5); // respect beyond that takes deeds
       t.remember(c.name, `${player} said "${message.slice(0, 80)}" and I answered "${a.say.slice(0, 80)}"`, 4);
       this.lastReply.set(low(player), { name: c.name, t: Date.now() });
       if (a.action !== 'none') c.order(a.action, player);
@@ -122,21 +125,22 @@ class Society {
     this.nextTrial().catch(e => { this.trial = null; console.error('trial', e.message); });
   }
   async nextTrial() {
+    this.court = this.court.filter(c => this.town.known(c.name)); // death settles every charge
     if (this.trial || !this.court.length) return;
-    const t = this.town, c = this.trial = this.court.shift(), p = t.person(c.name), judge = this.official, own = this.who(c.name);
+    const t = this.town, c = this.trial = this.court.shift(), p = t.person(c.name), own = this.who(c.name), judge = this.official === own && this.respected(own.name)[0] || this.official, broke = p.gold < 5;
     t.feed('court', `${c.name} is charged: ${c.what}.`); this.voice(judge.name, `${c.name}, you stand accused. You ${c.what}. What do you say?`, 'Judge');
     if (!own) { this.bridge.do('title', { player: c.name, title: 'You are on trial', sub: 'Defend yourself in chat (25 seconds)' }); await new Promise(f => setTimeout(f, this.defenceMs ?? 25000)); }
     let v;
     try {
       v = await L.ask('court', this.brief(judge),
         `You are the judge. Law broken: "${LAWS[c.law] || 'Do not steal from the town'}".\nThe accused, ${c.name}, ${c.what}. Reputation: ${t.standing(p.rep)}. Past convictions: ${p.crimes}. Gold: ${p.gold}. To you they are ${t.feeling(judge.name, c.name)}.\nTheir defence: ${c.defence.length ? '"' + c.defence.join(' ').slice(0, 400) + '"' : own ? 'a shrug' : 'silence'}\n\nBe fair but true to your character. A good defence can win mercy. Fines run from 5 to 100 gold and jail from 1 to 5 minutes. Choose the verdict first, then announce exactly that verdict aloud in one or two sentences, with no other punishment.`,
-        obj({ verdict: pick('acquit', 'warn', 'fine', 'jail'), fine: int(5, 100), minutes: int(1, 5), speech: str(240) }), 140);
-    } catch { v = { speech: '', verdict: p.crimes > 1 ? 'jail' : p.crimes ? 'fine' : 'warn', fine: 20, minutes: 2 }; }
+        obj({ verdict: pick('acquit', 'warn', broke ? [] : 'fine', 'jail'), fine: int(5, 100), minutes: int(1, 5), speech: str(240) }), 140);
+    } catch { v = { speech: '', verdict: p.crimes > 1 || p.crimes && broke ? 'jail' : p.crimes ? 'fine' : 'warn', fine: 20, minutes: 2 }; }
     const fine = Math.min(v.fine, p.gold), text = { acquit: `${c.name} was found not guilty.`, warn: `${c.name} was let off with a warning.`, fine: `${c.name} was fined ${fine} gold.`, jail: `${c.name} was sentenced to ${v.minutes} minute${v.minutes > 1 ? 's' : ''} in jail.` }[v.verdict];
     if (v.speech) this.voice(judge.name, v.speech, 'Judge');
     if (v.verdict === 'warn') t.rep(c.name, -3);
     if (v.verdict === 'fine') { t.gold(c.name, -fine); t.state.treasury += fine; p.crimes++; t.rep(c.name, -8); }
-    if (v.verdict === 'jail') { t.rep(c.name, -14); if (own) { p.crimes++; this.crew.get(c.name)?.order('jail', null, v.minutes); } else t.jail(c.name, v.minutes); }
+    if (v.verdict === 'jail') { t.rep(c.name, -14); t.jail(c.name, v.minutes); }
     t.news(text, 6); this.trial = null;
     setTimeout(() => this.nextTrial().catch(() => { this.trial = null; }), 3000);
   }
@@ -182,29 +186,35 @@ class Society {
   // ---- elections ----
   startElection() {
     const t = this.town, s = t.state; if (s.election) return false;
+    const here = n => this.who(n) || t.online.has(low(n)); // players have to be around to stand
     const pool = this.adults.filter(c => c.name !== s.governor).map(c => [c.name, t.person(c.name).rep + Math.random() * 60]).sort((a, b) => b[1] - a[1]).slice(0, 2).map(x => x[0]);
-    s.election = { candidates: [...new Set([...pool, ...(t.known(s.governor) ? [s.governor] : []), ...s.runners])], votes: {}, ends: Date.now() + 4 * 60000 }; s.runners = []; t.touch();
+    s.election = { candidates: [...new Set([...pool, ...[s.governor, ...s.runners].filter(here)])], votes: {}, ends: Date.now() + 4 * 60000 }; s.runners = s.runners.filter(n => !here(n)); t.touch();
     t.news(`Election! ${s.election.candidates.join(', ')} are running. Use /vote <name>. Polls close in 4 minutes.`, 6);
     this.bridge.do('title', { title: 'Election day', sub: '/vote for your Governor' });
     this.campaign().catch(() => {});
     return true;
   }
+  /** A candidate is gone. The vote goes on, with someone new if only one is left. */
+  withdraw(name) {
+    const t = this.town, e = t.state.election; e.candidates = e.candidates.filter(x => x !== name); for (const v in e.votes) if (e.votes[v] === name) delete e.votes[v];
+    const next = e.candidates.length < 2 && this.respected(...e.candidates)[0]; if (next) { e.candidates.push(next.name); t.news(`${next.name} steps in to run for Governor.`, 5); }
+  }
   async campaign() {
-    const t = this.town;
-    for (const name of t.state.election.candidates) {
-      const c = this.who(name); if (!c || !t.state.election) continue;
-      try { const r = await L.ask('talk', this.brief(c), `You are running for Governor. What you remember:\n${t.recall(name, 'election governor', 4).join('\n')}\nGive a one-sentence campaign promise based on what the town needs.`, obj({ say: str(170) }), 70); if (r.say) this.voice(name, r.say, 'Candidate'); }
+    const t = this.town, now = t.state.election;
+    for (const name of now.candidates) {
+      const c = this.who(name); if (t.state.election !== now) return; if (!c) continue;
+      try { const r = await L.ask('talk', this.brief(c), `You are running for Governor. What you remember:\n${t.recall(name, 'election governor', 4).join('\n')}\nGive a one-sentence campaign promise based on what the town needs.`, obj({ say: str(170) }), 70); if (t.state.election !== now) return; if (r.say) this.voice(name, r.say, 'Candidate'); }
       catch { this.voice(name, rand(['Vote for me. The town deserves better.', 'I will finish what we started.']), 'Candidate'); }
       await new Promise(f => setTimeout(f, 6000));
     }
   }
   succession(dead, heirs) {
-    const t = this.town, s = t.state, next = heirs[0] || this.adults.map(c => [c, t.person(c.name).rep]).sort((a, b) => b[1] - a[1])[0][0]; s.governor = next.name; s.termDay = s.day; t.touch();
+    const t = this.town, s = t.state, next = heirs[0] || this.respected()[0]; s.governor = next.name; s.termDay = s.day; t.touch();
     if (t.main) { t.news(`${next.name} will govern until a vote is held.`, 7); this.startElection(); }
     else { const text = `${next.name} now rules ${t.name}${heirs.length ? `, taking the place of ${dead.name}` : ''}.`; t.news(text, 9); this.realm?.home.news(text, 7); this.realm?.change(8); }
   }
   closeElection() {
-    const t = this.town, s = t.state, e = s.election; if (!e) return;
+    const t = this.town, s = t.state, e = s.election; if (!e) return; if (!e.candidates.length) { s.election = null; return t.touch(); }
     for (const v of this.adults) { // citizens vote with their friendships
       const best = e.candidates.map(c => [c, (c === v.name ? 30 : t.relation(v.name, c)) + t.person(c).rep * .3 + Math.random() * 20]).sort((a, b) => b[1] - a[1])[0][0];
       e.votes[low(v.name)] ||= best;
@@ -217,6 +227,7 @@ class Society {
   }
 
   // ---- slash commands ----
+  get merchant() { return this.adults.find(c => c.role === 'Merchant'); }
   async onCommand({ player, cmd, args }) {
     const t = this.town, s = t.state, me = t.person(player), say = x => this.tell(player, x), word = args.trim().split(/\s+/)[0] || '', gov = low(s.governor) === low(player);
     const jailed = me.jailUntil > Date.now();
@@ -238,28 +249,28 @@ class Society {
       case 'home': return this.bridge.op('tp', { player, x: s.center.x + 4, y: s.center.y + 1, z: s.center.z + 5 });
       case 'me': return say(`§6${player}§f: ${me.gold} gold, reputation ${Math.round(me.rep)}/100 (${t.standing(me.rep)}), ${me.crimes} conviction${me.crimes === 1 ? '' : 's'}`);
       case 'pay': { const [to, n] = args.trim().split(/\s+/); if (!to || !n) return say('§eUse /pay <name> <amount>'); const e = t.pay(player, to, Number(n)); if (!e) this.tell(t.known(to).name, `§a${player} paid you ${n} gold.`); return say(e ? '§7' + e : `§aPaid ${n} gold to ${t.known(to).name}.`); }
-      case 'jobs': t.fillJobs(); return say('§6Jobs\n' + s.jobs.map((j, i) => `§f${i + 1}. ${j.count} ${j.item.replace(/_/g, ' ')} §7for ${j.by}: §e${j.reward} gold`).join('\n') + '\n§7Bring the items, then /deliver <number>');
+      case 'jobs': t.fillJobs(); return say(!s.jobs.length ? '§7No jobs right now: the treasury is empty.' : '§6Jobs\n' + s.jobs.map((j, i) => `§f${i + 1}. ${j.count} ${j.item.replace(/_/g, ' ')} §7for ${j.by}: §e${j.reward} gold`).join('\n') + '\n§7Bring the items, then /deliver <number>');
       case 'deliver': {
         const j = s.jobs[Number(word) - 1]; if (!j) return say('§7No such job. See /jobs.');
-        if (j.busy) return; j.busy = true;
+        if (this.delivering.has(j.id)) return; this.delivering.add(j.id);
         try {
           const r = await this.bridge.op('take', { player, item: j.item, count: j.count });
           if (!r.ok) return say(`§7You have ${r.have} of ${j.count} ${j.item.replace(/_/g, ' ')}.`);
           s.jobs = s.jobs.filter(x => x !== j); t.gold(player, j.reward); t.rep(player, 3); t.relate(player, j.by, 8); t.remember(j.by, `${player} brought me ${j.count} ${j.item.replace(/_/g, ' ')}`, 6);
           t.feed('event', `${player} finished a job for ${j.by}.`); say(`§a+${j.reward} gold. ${j.by} will remember this.`); t.fillJobs();
-        } finally { delete j.busy; }
+        } finally { this.delivering.delete(j.id); }
         return;
       }
       case 'donate': { const { MATERIALS } = require('./town'); const r = await this.bridge.op('drain', { player, items: Object.keys(MATERIALS), hand: true }); if (!Object.keys(r).length) return say('§7Hold building materials, ore or food, then use /donate.'); const d = t.deposit(player, r), n = Object.values(d.sum).reduce((a, b) => a + b, 0); t.rep(player, Math.min(5, n / 40)); t.feed('event', `${player} donated to the town.`); return say(`§aThank you! +${d.pay} gold.`); }
-      case 'shop': return say('§6TradeKing99\'s shop\n§f' + Object.entries(SHOP).map(([i, g]) => `${i} §e${g}g§f`).join(', ') + '\n§7/buy <item>');
+      case 'shop': return say(`§6${this.merchant ? this.merchant.name + "'s" : 'Town'} shop\n§f` + Object.entries(SHOP).map(([i, g]) => `${i} §e${g}g§f`).join(', ') + '\n§7/buy <item>');
       case 'buy': {
         const g = Object.hasOwn(SHOP, low(word)) ? SHOP[low(word)] : 0; if (!g) return say('§7Not for sale. See /shop.');
         const price = me.rep < 20 ? g * 2 : g; if (me.gold < price) return say(`§7That costs ${price} gold and you have ${me.gold}.`);
         t.gold(player, -price);
         try { await this.bridge.op('give', { player, item: low(word), count: 1 }); } catch { t.gold(player, price); return say('§7That sale fell through. You got your gold back.'); }
-        const cut = Math.floor(price / 5); t.gold('TradeKing99', cut); s.treasury += price - cut; return say(`§aBought ${low(word)} for ${price} gold.${price > g ? ' §7(double price for outlaws)' : ''}`);
+        const owner = this.merchant, cut = owner ? Math.floor(price / 5) : 0; if (cut) t.gold(owner.name, cut); s.treasury += price - cut; return say(`§aBought ${low(word)} for ${price} gold.${price > g ? ' §7(double price for outlaws)' : ''}`);
       }
-      case 'run': if (me.rep < 40) return say('§7Your reputation is too low to run (40 needed).'); if (s.election) { if (!s.election.candidates.some(c => low(c) === low(player))) { s.election.candidates.push(player); t.news(`${player} joins the race!`, 6); } } else if (!s.runners.includes(player)) { s.runners.push(player); t.news(`${player} will run in the next election.`, 5); } return;
+      case 'run': if (me.rep < 40) return say('§7Your reputation is too low to run (40 needed).'); if (s.election) { if (!s.election.candidates.some(c => low(c) === low(player))) { s.election.candidates.push(player); t.news(`${player} joins the race!`, 6); } } else if (!s.runners.includes(player)) { s.runners.push(player); t.news(`${player} will run in the next election.`, 5); } else say('§7You are already down to run.'); return;
       case 'vote': { const r = t.vote(player, word); if (typeof r === 'string') return say('§7' + r); return say(`§aYour vote for ${r.c} is ${r.changed ? 'changed' : 'in'}.`); }
       case 'plead': if (this.trial?.name === player) { this.trial.defence.push(args); return say('§7The court has heard you.'); } return say('§7You are not on trial.');
       case 'enact': return this.enact(low(word)) || say('§7Laws you can add: ' + Object.keys(LAWS).filter(l => !s.laws.includes(l)).join(', '));

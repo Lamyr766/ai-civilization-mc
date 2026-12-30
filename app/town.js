@@ -43,6 +43,7 @@ class Town extends EventEmitter {
   settlers() { return this.founders.map((f, i) => ({ ...f, traits: [...f.traits], work: { ...f.work }, age: 19 + (i * 7) % 18, lifespan: 71 + (i * 11) % 19 })); }
   /** Saves from version 3 keep their town: the same ten people become its founding generation. */
   upgrade(s) {
+    for (const j of s?.jobs || []) delete j.busy; // older saves could keep a job locked
     if (!s || s.version >= 4) return s;
     s.roster = this.settlers(); s.ancestors = [];
     for (const p of s.projects) if (p.type === 'home') { const f = HOME_FOUNDERS[p.home]; p.owner = f.name; p.color = f.color; }
@@ -65,22 +66,25 @@ class Town extends EventEmitter {
   // ---- records ----
   feed(kind, text, who) { const e = { t: Date.now(), day: this.state.day, kind, text, who, ...(!this.main && { town: this.name }) }; this.state.log.push(e); if (this.state.log.length > 400) this.state.log.splice(0, 100); this.touch(); this.emit('feed', e); }
   news(text, imp = 4) { this.feed('news', text); if (this.main) this.bridge.do('announce', { text }); for (const c of this.roster) this.remember(c.name, text, imp); }
-  person(name) {
-    const k = low(name);
-    if (!Object.hasOwn(this.state.people, k)) { this.state.people[k] = { name, citizen: false, gold: 100, rep: 50, crimes: 0, given: 0 }; this.touch(); }
+  /** The dead keep no purse, so business that finishes after a funeral can't bring them back. */
+  gone(name) { const k = low(name); return !this.known(k) && (this.state.ancestors || []).some(a => low(a.name) === k); }
+  person(name, arrived) {
+    const k = low(name), p = { name, citizen: false, gold: 100, rep: 50, crimes: 0, given: 0 };
+    if (!arrived && this.gone(name)) return { ...p, citizen: true, gold: 0 };
+    if (!this.known(k)) { Object.defineProperty(this.state.people, k, { value: p, enumerable: true, writable: true, configurable: true }); this.touch(); } // even for a player called __proto__
     return this.state.people[k];
   }
   known(name) { const k = low(name); return Object.hasOwn(this.state.people, k) ? this.state.people[k] : null; }
-  gold(name, d) { const p = this.person(name); p.gold = Math.max(0, Math.round(p.gold + d)); this.touch(); return p.gold; }
+  gold(name, d) { if (this.gone(name)) { this.state.treasury += Math.max(0, Math.round(d)); this.touch(); return 0; } const p = this.person(name); p.gold = Math.max(0, Math.round(p.gold + d)); this.touch(); return p.gold; }
   rep(name, d) { const p = this.person(name); p.rep = clamp(p.rep + d, 0, 100); this.touch(); return p.rep; }
   standing(r) { return r >= 85 ? 'beloved hero' : r >= 65 ? 'respected' : r >= 40 ? 'ordinary' : r >= 20 ? 'suspicious' : 'outlaw'; }
   relKey(a, b) { return [low(a), low(b)].sort().join('|'); }
   relation(a, b) { return this.state.rel[this.relKey(a, b)] || 0; }
-  relate(a, b, d) { const k = this.relKey(a, b); this.state.rel[k] = clamp((this.state.rel[k] || 0) + d, -100, 100); this.touch(); }
+  relate(a, b, d) { if (this.gone(a) || this.gone(b)) return; const k = this.relKey(a, b); this.state.rel[k] = clamp((this.state.rel[k] || 0) + d, -100, 100); this.touch(); }
   feeling(a, b) { const r = this.relation(a, b); return r >= 50 ? 'close friend' : r >= 15 ? 'friend' : r <= -50 ? 'enemy' : r <= -15 ? 'rival' : 'acquaintance'; }
 
   // ---- memory: recent, important and relevant things come back first ----
-  mind(name) { return this.state.minds[low(name)] ||= { events: [], beliefs: [], weight: 0 }; }
+  mind(name) { return this.gone(name) ? { events: [], beliefs: [], weight: 0 } : this.state.minds[low(name)] ||= { events: [], beliefs: [], weight: 0 }; }
   remember(name, text, imp = 3) {
     const m = this.mind(name);
     m.events.push({ t: Date.now(), day: this.state.day, text: text.slice(0, 220), imp }); m.weight += imp;
@@ -237,10 +241,10 @@ class Town extends EventEmitter {
     return null;
   }
   fillJobs() {
-    while (this.state.jobs.length < 3) {
+    while (this.state.jobs.length < 3 && this.state.treasury >= 10) {
       const hard = Math.random() * Math.random(), [item, count, gold] = JOBS[Math.floor(hard * JOBS.length)];
       if (this.state.jobs.some(j => j.item === item)) continue;
-      const reward = Math.max(10, Math.min(gold, this.state.treasury)); this.state.treasury = Math.max(0, this.state.treasury - reward);
+      const reward = Math.min(gold, this.state.treasury); this.state.treasury -= reward; // set aside now, so it is always there to pay
       const by = this.roster[Math.floor(Math.random() * this.roster.length)].name;
       this.state.jobs.push({ id: ++this.state.jobSeq, item, count, reward, by });
     }
@@ -257,9 +261,9 @@ class Town extends EventEmitter {
   // ---- justice ----
   cell() { const j = this.state.projects.find(p => p.type === 'jail'); return { x: j.x, y: j.y + 1, z: j.z - 2 }; }
   jail(name, minutes) { const p = this.person(name); p.jailUntil = Date.now() + minutes * 60000; p.crimes++; this.touch(); this.holdPrisoner(name); }
-  holdPrisoner(name) { this.bridge.do('jail', { player: name, ...this.cell() }); }
+  holdPrisoner(name) { if (this.member(name)) this.emit('prisoner', name); else this.bridge.do('jail', { player: name, ...this.cell() }); }
   free(name) { const p = this.known(name); if (!p?.jailUntil) return false; delete p.jailUntil; this.touch(); this.bridge.do('unjail', { player: p.name }); return true; }
-  releaseDue() { for (const p of Object.values(this.state.people)) if (p.jailUntil && p.jailUntil <= Date.now()) { this.free(p.name); this.news(`${p.name} has served their time and walks free.`, 2); } }
+  releaseDue() { for (const p of Object.values(this.state.people)) if (p.jailUntil && p.jailUntil <= Date.now()) { this.free(p.name); this.news(`${p.name} has served their time and walks free.`, 2); } else if (p.jailUntil && this.member(p.name)) this.holdPrisoner(p.name); }
 
   // ---- elections ----
   get humanGovernor() { return !this.known(this.state.governor)?.citizen; }

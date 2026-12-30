@@ -73,22 +73,24 @@ class Family {
     t.state.roster.push(c); Object.assign(t.person(c.name), { citizen: true, gold: 40, rep: 50 }); t.news(`${c.name}, a ${role}, has arrived from far away and wants to stay.`, 6);
   }
   async farewell(c) {
-    const t = this.town, s = t.state, k = low(c.name), kids = this.children(c), heirs = [this.get(c.spouse), ...kids].filter(Boolean), purse = t.person(c.name).gold, wisdom = t.mind(c.name).beliefs.at(-1);
+    const t = this.town, s = t.state, k = low(c.name), kids = this.children(c), heirs = [this.get(c.spouse), ...kids].filter(Boolean);
     const words = await this.society.line(c, `You are ${c.age} and dying peacefully in bed, surrounded by ${heirs.map(h => h.name).join(', ') || 'friends'}. Say your last words in one short sentence.`, 'Look after the town. It was a good life.');
+    const purse = t.person(c.name).gold, share = Math.floor(purse / (heirs.length || 1)), wisdom = t.mind(c.name).beliefs.at(-1);
     s.roster = s.roster.filter(x => x !== c);
     (s.ancestors ||= []).push({ name: c.name, role: c.role, color: c.color, age: c.age, day: s.day, parents: c.parents, spouse: c.spouse, words });
-    for (const h of heirs) { t.gold(h.name, purse / heirs.length); t.remember(h.name, `${c.name} died. Their last words were "${words}"`, 10); if (wisdom && kids.includes(h)) t.mind(h.name).beliefs = [...t.mind(h.name).beliefs, `${c.name} taught me: ${wisdom}`].slice(-4); }
+    for (const h of heirs) { t.gold(h.name, share + (h === heirs[0] ? purse - share * heirs.length : 0)); t.remember(h.name, `${c.name} died. Their last words were "${words}"`, 10); if (wisdom && kids.includes(h)) t.mind(h.name).beliefs = [...t.mind(h.name).beliefs, `${c.name} taught me: ${wisdom}`].slice(-4); }
     if (!heirs.length) s.treasury += purse;
     const w = this.get(c.spouse); if (w) delete w.spouse;
     for (const o of s.roster) if (o.mentor === c.name && o.age < ADULT) o.mentorGone = true;
     for (const p of s.projects) if (p.owner === c.name) p.owner = heirs.find(h => h.age >= ADULT && !s.projects.some(q => q.owner === h.name))?.name || null;
     delete s.people[k]; delete s.minds[k]; for (const r of Object.keys(s.rel)) if (r.split('|').includes(k)) delete s.rel[r];
+    if (!this.all.some(a => a.age >= ADULT)) this.newcomers(); // someone has to keep the lights on
     for (const j of s.jobs) if (j.by === c.name) j.by = rand(s.roster).name;
-    if (s.election) { s.election.candidates = s.election.candidates.filter(x => x !== c.name); if (s.election.candidates.length < 2) s.election = null; }
+    if (s.election) this.society.withdraw(c.name);
     t.news(`${c.name} the ${c.role} has died peacefully, aged ${c.age}.${heirs.length ? ` ${heirs.map(h => h.name).join(' and ')} will carry on.` : ''}`, 9);
+    if (s.governor === c.name) this.society.succession(c, kids.filter(x => x.age >= ADULT));
     await t.bury(s.ancestors.at(-1), s.ancestors.length - 1).catch(e => console.error('grave', e.message));
     this.crew.sync();
-    if (s.governor === c.name) this.society.succession(c, kids.filter(x => x.age >= ADULT));
   }
   describe(c) {
     const kids = this.children(c).map(k => k.name), bits = [`${c.age} years old`];
