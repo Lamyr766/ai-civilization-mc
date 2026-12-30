@@ -54,7 +54,7 @@ function launch() {
 }
 /** A real player joins, and leaves again when `visit` is done. */
 async function player(visit) {
-  const heard = [], p = require('mineflayer').createBot({ host: '127.0.0.1', port: game, username: 'TestPlayer', version: '1.21.1', auth: 'offline' }); let here = false;
+  const heard = [], p = require('mineflayer').createBot({ host: '127.0.0.1', port: game, username: 'TestPlayer', version: '1.21.1', auth: 'offline', hideErrors: true }); let here = false;
   p.on('error', e => heard.push(e.message)); p.on('kicked', r => heard.push('kicked ' + JSON.stringify(r))); p.on('message', m => { heard.push(m.toString()); log.write('[player] ' + m + '\n'); }); p.once('spawn', () => { here = true; });
   if (check(await until(() => here, 60000), 'a player can join', heard.join(' | '))) await visit(p, heard); p.quit();
 }
@@ -66,7 +66,7 @@ async function main() {
   const seen = Date.now(); check(await until(() => a.state.other, 240000), 'the second town wakes up');
   const all = () => [...a.state.citizens, ...(a.state.other?.citizens || [])]; check(await until(() => all().length === 15 && all().every(c => c.online), 180000), 'all 15 citizens join', all().filter(c => !c.online).map(c => c.name).join(', ') + ' missing');
   await player(async (p, heard) => {
-    await wait(5000); for (const [say, want] of [['/town', /Maplewick/], ['/citizens', /PixelPete/], ['/jobs', /gold/i], ['/me', /gold/i], ['/realm', /Ravenhold/]]) { const n = heard.length; p.chat(say); check(await until(() => heard.slice(n).some(x => want.test(x)), 10000), `${say} answers`, heard.slice(n).join(' | ').slice(0, 200) || 'nothing'); }
+    await wait(5000); for (const [say, want] of [['/town', /Treasury \d+ gold/], ['/citizens', /PixelPete/], ['/jobs', /gold/i], ['/me', /gold/i], ['/realm', /Ravenhold/]]) { const n = heard.length; p.chat(say); check(await until(() => heard.slice(n).some(x => want.test(x)), 10000), `${say} answers`, heard.slice(n).join(' | ').slice(0, 200) || 'nothing'); }
     check(await until(() => a.state.players.some(x => x.name === 'TestPlayer'), 10000), 'the dashboard shows the player');
   });
   await wait(Math.max(0, seen + minutes * 60000 - Date.now()));
