@@ -28,7 +28,7 @@ class Bridge extends EventEmitter {
         if (!authed) {
           const a = Buffer.from(String(m.token)), b = Buffer.from(this.token);
           if (m.t !== 'hello' || a.length !== b.length || !crypto.timingSafeEqual(a, b)) return s.destroy();
-          authed = true; clearTimeout(t); this.sock?.destroy(); this.sock = s;
+          authed = true; clearTimeout(t); const old = this.sock; if (old) { this.lost(); old.destroy(); } this.sock = s;
           continue;
         }
         if (m.t === 'reply') {
@@ -40,11 +40,14 @@ class Bridge extends EventEmitter {
     });
     s.on('close', () => {
       clearTimeout(t);
-      if (this.sock !== s) return;
-      this.sock = null;
-      for (const w of this.waiting.values()) { clearTimeout(w.timer); w.rej(new Error('server went away')); }
-      this.waiting.clear(); this.emit('down');
+      if (this.sock === s) this.lost();
     });
+  }
+  /** The link is gone: nobody will answer what was asked over it. */
+  lost() {
+    this.sock = null;
+    for (const w of this.waiting.values()) { clearTimeout(w.timer); w.rej(new Error('server went away')); }
+    this.waiting.clear(); this.emit('down');
   }
   get up() { return !!this.sock; }
   /** Run an operation in the game and wait for its result. */

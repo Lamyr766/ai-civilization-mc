@@ -1,7 +1,7 @@
 // Entry point: runs the Minecraft server, the town and the dashboard from one window.
-const http = require('http'), fs = require('fs'), path = require('path'), { spawn, exec } = require('child_process');
+const http = require('http'), fs = require('fs'), path = require('path'), { createInterface } = require('readline'), { spawn, exec } = require('child_process');
 if (Number(process.versions.node.split('.')[0]) < 22) { console.error('Node.js 22 or newer is needed. Get it from https://nodejs.org'); process.exit(1); }
-const { SERVER, config, update } = require('./config');
+const { SERVER, config, fixed, update, backup } = require('./config');
 const { Bridge } = require('./bridge'), { Town, LAWS } = require('./town'), { Society } = require('./society'), { Crew } = require('./citizen');
 const { RIVAL_FOUNDERS } = require('./people'), { Family } = require('./family'), { Realm } = require('./realm'), { Voices } = require('./voice'), { Phone } = require('./phone'), BP = require('./blueprints'), L = require('./llm'), S = require('./setup');
 
@@ -14,69 +14,76 @@ const register = () => bridge.op('setup', { internetMode: config.internetMode, c
 const bothStop = () => { for (const s of [A, B]) { s.crew.stop(); s.town.ready = false; s.town.save(true); } };
 let phase = 'stopped', error = '', aiNote = '', child = null, closing = false;
 const consoleLog = [], clients = new Set();
-const send = (type, data) => { const m = `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`; for (const c of clients) c.write(m); };
+const send = (type, data) => { const m = `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`; for (const c of clients) if (c.writableLength > 4e6) { clients.delete(c); c.destroy(); } else c.write(m); }; // a page that stopped reading reconnects when it wakes up
 function log(line) { consoleLog.push(line); if (consoleLog.length > 300) consoleLog.shift(); send('console', line); }
 const note = m => { log('» ' + m); console.log(m); };
 function setPhase(p, e = '') { phase = p; error = e; if (e) note(e); send('state', snapshot()); }
 
 // ---- running the server ----
+let turn = null, stopping = null; // `turn` belongs to one press of Start. Stop cancels it, whatever step it has reached
 async function start() {
-  if (!['stopped', 'failed'].includes(phase)) return;
+  if (closing || !['stopped', 'failed'].includes(phase)) return;
+  const { signal } = turn = new AbortController();
   try {
-    setPhase('java'); let java = await S.findJava();
-    if (!java) { await S.installJava(note); java = await S.findJava(); if (!java) throw new Error('Java 21 could not be set up. Install it from https://adoptium.net'); }
-    aiNote = ''; setPhase('ai');
-    try { await S.ensureAI(note); L.reset(); } catch (e) { aiNote = e.message; note(`${e.message} The citizens will live by instinct until the AI is back.`); }
-    if (phase !== 'ai') return; // stopped meanwhile
-    setPhase('server');
+    setPhase('java'); let java = await S.findJava(); if (signal.aborted) return;
+    if (!java) { await S.installJava(note, signal); java = await S.findJava(); if (!java) throw new Error('Java 21 could not be set up. Install it from https://adoptium.net'); }
+    if (signal.aborted) return; aiNote = ''; setPhase('ai');
+    try { await S.ensureAI(note, signal); L.reset(); } catch (e) { if (signal.aborted) return; aiNote = e.message; note(`${e.message} The citizens will live by instinct until the AI is back.`); }
+    if (signal.aborted) return; setPhase('server');
     if (!/eula=true/.test(fs.existsSync(path.join(SERVER, 'eula.txt')) ? fs.readFileSync(path.join(SERVER, 'eula.txt'), 'utf8') : '')) throw new Error('Accept the Minecraft EULA by setting eula=true in server/eula.txt (https://aka.ms/MinecraftEULA).');
+    if (/[!+]/.test(SERVER)) throw new Error('Minecraft servers can\'t run in a folder with ! or + in its name. Rename or move the folder: ' + SERVER);
+    await S.lastServer(note, signal); if (signal.aborted) return; backup();
     const mem = config.serverMemoryGB;
-    const p = child = spawn(java.path, [`-Xms1G`, `-Xmx${mem}G`, '-XX:+UseG1GC', '-XX:MaxGCPauseMillis=100', '-Dfile.encoding=UTF-8', '-jar', 'paper.jar', '--nogui'], { cwd: SERVER, windowsHide: true, env: { ...process.env, AICIV_PORT: String(bridge.port), AICIV_TOKEN: bridge.token } });
-    const out = d => d.toString().split(/\r?\n/).filter(Boolean).forEach(l => { log(l); if (/FAILED TO BIND/.test(l)) error = 'Port 25565 is already in use. Close the other Minecraft server first.'; });
-    p.stdout.on('data', out); p.stderr.on('data', out);
+    const p = child = spawn(java.path, [`-Xms1G`, `-Xmx${mem}G`, '-XX:+UseG1GC', '-XX:MaxGCPauseMillis=100', '-Dfile.encoding=UTF-8', '-jar', 'paper.jar', '--nogui', '--port', String(config.gamePort)], { cwd: SERVER, windowsHide: true, detached: true, env: { ...process.env, AICIV_PORT: String(bridge.port), AICIV_TOKEN: bridge.token } });
+    // Detached: Windows would otherwise kill the server together with this window, before it has saved.
+    S.servePid(p.pid); p.stdin.on('error', () => {});
+    for (const o of [p.stdout, p.stderr]) createInterface({ input: o }).on('line', l => { if (!l) return; log(l); if (/FAILED TO BIND/.test(l)) error = `Port ${config.gamePort} is already in use. Close the other Minecraft server first.`; });
     p.on('error', e => { if (child === p) child = null; setPhase('failed', 'Could not start Java: ' + e.message); });
-    p.on('exit', code => { if (child !== p) return; child = null; bothStop(); setPhase(phase === 'stopping' ? 'stopped' : 'failed', phase === 'stopping' ? '' : error || `The server stopped by itself (code ${code}). See the console below.`); });
-  } catch (e) { setPhase('failed', e.message); }
+    p.on('exit', code => { if (child !== p) return; child = null; S.servePid(null); bothStop(); setPhase(phase === 'stopping' ? 'stopped' : 'failed', phase === 'stopping' ? '' : error || `The server stopped by itself (code ${code}). See the console below.`); });
+  } catch (e) { if (!signal.aborted) setPhase('failed', e.message); }
 }
 function stop() {
-  return new Promise(res => {
-    if (!child) { if (phase !== 'stopped') setPhase('stopped'); return res(); }
+  turn?.abort(); swap?.abort();
+  if (!child) { if (phase !== 'stopped') setPhase('stopped'); return Promise.resolve(); }
+  return stopping ||= new Promise(res => {
     const p = child; setPhase('stopping'); bothStop();
-    const t = setTimeout(() => p.kill('SIGKILL'), 40000); p.once('exit', () => { clearTimeout(t); res(); });
+    const t = setTimeout(() => p.kill('SIGKILL'), 120000); p.once('exit', () => { clearTimeout(t); stopping = null; res(); });
     setTimeout(() => { try { p.stdin.write('stop\n'); } catch { p.kill(); } }, 800);
   });
 }
+let wake = 0;
 bridge.on('ready', async m => {
+  const me = ++wake, on = () => me === wake && !!child && phase !== 'stopping'; if (!on()) return;
   try {
-    setPhase('founding'); await register(); await town.begin(m.world); town.fillJobs(); setPhase('running'); note('The town is awake.'); crew.sync(); crew.start();
-    if (config.rival) wakeRival(m.world).catch(e => { console.error(e); note('Ravenhold could not wake up: ' + e.message); }); else await bridge.op('forgetTown', { town: 'rival' });
+    setPhase('founding'); await register(); await town.begin(m.world); if (!on()) return; town.fillJobs(); setPhase('running'); note('The town is awake.'); crew.sync(); crew.start();
+    if (config.rival) wakeRival(m.world, on).catch(e => { if (!on()) return; console.error(e); note('Ravenhold could not wake up: ' + e.message); }); else await bridge.op('forgetTown', { town: 'rival' });
   }
-  catch (e) { console.error(e); setPhase('server', 'The town could not wake up: ' + e.message); }
+  catch (e) { if (!on()) return; console.error(e); setPhase('server', 'The town could not wake up: ' + e.message); }
 });
 bridge.on('down', bothStop);
 
-async function wakeRival(world) {
+async function wakeRival(world, on) {
   const fresh = !rival.state.center || rival.state.worldId !== world, c = town.state.center;
-  await rival.begin(world, { x: c.x, z: c.z });
+  await rival.begin(world, { x: c.x, z: c.z }); if (!on()) return;
   if (fresh) { // a road joins the two towns
     const d = rival.state.center, n = 8, len = Math.hypot(d.x - c.x, d.z - c.z), at = k => ({ x: Math.round(c.x + (d.x - c.x) * k), z: Math.round(c.z + (d.z - c.z) * k) }), from = 52 / len;
     for (let i = 0; i < n; i++) { const p = at(from + (1 - 2 * from) * i / n), q = at(from + (1 - 2 * from) * (i + 1) / n); await bridge.op('path', { x1: p.x, z1: p.z, x2: q.x, z2: q.z }, 60000).catch(() => {}); }
     town.news(`Smoke on the horizon: another town, ${rival.name}, has been founded ${Math.round(len)} blocks away.`, 8);
   }
-  await register(); realm.sync(); B.crew.sync(); B.crew.start(town.roster.length * 1500); note(`${rival.name} is awake.`);
+  await register(); if (!on()) return; realm.sync(); B.crew.sync(); B.crew.start(town.roster.length * 1500); note(`${rival.name} is awake.`);
 }
 
 // ---- heartbeat ----
-let beat = 0;
+let beat = 0, beating = false;
 setInterval(async () => {
-  if (!town.ready) return;
+  if (!town.ready || beating) return; beating = true; // a slow server is never asked twice at once
   try {
     const now = await bridge.op('status'); town.clock(now); town.releaseDue(); if (rival.ready) { rival.clock(now); rival.releaseDue(); realm.tick(); if (!rival.active && !rival.planning) rival.nextProject().catch(e => console.error('project', e.message)); }
     const e = town.state.election; if (e && Date.now() > e.ends) society.closeElection();
     if (++beat % 2 === 0) society.sidebars();
     if (!town.active && !town.planning) town.nextProject().catch(e => console.error('project', e.message));
     send('state', snapshot());
-  } catch { /* the server is busy or closing */ }
+  } catch { /* the server is busy or closing */ } finally { beating = false; }
 }, 2000);
 town.on('feed', e => send('feed', e)); rival.on('feed', e => send('feed', e));
 const story = () => [...town.state.log, ...(config.rival ? rival.state.log : [])].sort((a, b) => a.t - b.t);
@@ -109,10 +116,11 @@ for (const t of [town, rival]) t.on('speech', async ({ c, text }) => {
 // ---- dashboard ----
 const PORT = config.dashboardPort, HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
 const json = (res, code, o) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); };
+let swap = null; // the running change of model
 const FATES = { raid: 'Raiders are at the edge of town!', storm: 'A storm rolls in over the town.', clear: 'The sky clears.', festival: 'A festival breaks out in the plaza!' };
 const ACTIONS = {
   start: () => { start(); }, stop: () => { stop(); },
-  config: b => { const was = { ...config }; update(b); if (was.language !== config.language && config.voices) voices.start(); if (was.rival !== config.rival && town.ready) note('The second town changes when you restart the town.'); if (b.model || b.provider || b.aiUrl) { L.reset(); aiNote = ''; if (town.ready) S.ensureAI(note).then(() => { L.reset(); }).catch(e => { aiNote = e.message; }); } if (was.internetMode !== config.internetMode && town.ready) note('Login setting changes when the server restarts.'); },
+  config: b => { const was = { ...config }; update(b); if (was.language !== config.language && config.voices) voices.start(); if (was.rival !== config.rival && town.ready) note('The second town changes when you restart the town.'); if (b.model || b.provider || b.aiUrl) { L.reset(); aiNote = ''; swap?.abort(); const { signal } = swap = new AbortController(); if (town.ready) S.ensureAI(note, signal).then(() => { L.reset(); }).catch(e => { if (!signal.aborted) aiNote = e.message; }); } if (was.internetMode !== config.internetMode && town.ready) note('Login setting changes when the server restarts.'); },
   phone: async b => { if (b.on === false) { update({ phone: false, phoneAnywhere: false }); phone.stop(); return { links: [] }; } update({ phone: true, ...(typeof b.anywhere === 'boolean' && { phoneAnywhere: b.anywhere }) }); if (b.newKey) phone.newKey(); await phone.start(); return { links: await phone.links(), problem: phone.problem, anywhere: config.phoneAnywhere }; },
   voices: b => { update({ voices: !!b.on }); if (!b.on) voices.stop(); else if (!['ready', 'loading'].includes(voices.state)) voices.start(); },
   realm: b => {
@@ -142,7 +150,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET') {
       if (url.pathname === '/') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'; frame-ancestors 'none'" }); return res.end(fs.readFileSync(path.join(__dirname, 'dashboard.html'))); }
       if (url.pathname === '/favicon.ico') { res.writeHead(204); return res.end(); }
-      if (url.pathname === '/events') { res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' }); res.write(`event: hello\ndata: ${JSON.stringify({ log: story().slice(-250), console: consoleLog.slice(-200), gazette: town.state.gazette, allLaws: LAWS })}\n\nevent: state\ndata: ${JSON.stringify(snapshot())}\n\n`); res.voice = url.searchParams.get('voice') === '1'; clients.add(res); req.on('close', () => clients.delete(res)); return; }
+      if (url.pathname === '/events') { res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' }); res.write(`event: hello\ndata: ${JSON.stringify({ log: story().slice(-250), console: consoleLog.slice(-200), gazette: town.state.gazette, allLaws: LAWS })}\n\nevent: state\ndata: ${JSON.stringify(snapshot())}\n\n`); res.voice = url.searchParams.get('voice') === '1'; clients.add(res); res.on('close', () => clients.delete(res)); return; }
       if (url.pathname === '/map') return json(res, 200, await strip(url.searchParams));
       if (url.pathname.startsWith('/voice/')) { const w = voices.clips.get(Number(url.pathname.slice(7))); if (!w) return json(res, 404, {}); res.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': w.length }); return res.end(w); }
       if (url.pathname === '/gazette') return json(res, 200, town.state.gazette);
@@ -171,6 +179,7 @@ process.on('uncaughtException', e => { console.error('Error:', e?.stack || e); i
   server.on('error', e => { console.error(e.code === 'EADDRINUSE' ? `The launcher is already open: http://localhost:${PORT}` : e.message); process.exit(1); });
   server.listen(PORT, '127.0.0.1', () => {
     const url = `http://localhost:${PORT}`; console.log(`\n  AI Civilization v4\n  Dashboard: ${url}\n  Keep this window open. Ctrl+C saves and stops everything.\n`);
+    for (const f of fixed) note('data/config.json: ' + f);
     if (!process.argv.includes('--no-browser')) exec(process.platform === 'win32' ? `start "" "${url}"` : process.platform === 'darwin' ? `open ${url}` : `xdg-open ${url}`, () => {});
     if (config.voices) voices.start(); if (config.phone) phone.start().catch(e => note('Phone: ' + e.message));
     if (process.argv.includes('--start')) start();

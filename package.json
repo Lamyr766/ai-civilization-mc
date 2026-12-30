@@ -6,7 +6,8 @@
   "main": "app/main.js",
   "scripts": {
     "start": "node app/main.js",
-    "test": "node --test",
+    "test": "node --test \"test/*.test.js\"",
+    "test:live": "node test/live/town.js",
     "build-plugin": "node build-plugin.js"
   },
   "engines": {
