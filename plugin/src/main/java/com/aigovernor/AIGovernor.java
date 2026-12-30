@@ -72,8 +72,10 @@ public final class AIGovernor extends JavaPlugin {
     /** If the launcher dies, save and close too, so no orphaned server is left holding the port. */
     private void brainLost() {
         getLogger().warning("Lost the launcher. Closing in 45 seconds unless it comes back.");
-        getServer().getScheduler().runTaskLater(this, () -> { if (!bridge.isUp()) getServer().shutdown(); }, 45 * 20L);
+        int n = ++losses; // a later loss starts its own countdown
+        getServer().getScheduler().runTaskLater(this, () -> { if (n == losses && !bridge.isUp()) getServer().shutdown(); }, 45 * 20L);
     }
+    private volatile int losses = 0; // only the bridge thread counts
 
     private void announceReady() {
         World w = getServer().getWorlds().get(0);
