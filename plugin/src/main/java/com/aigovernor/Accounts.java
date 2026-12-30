@@ -25,17 +25,23 @@ final class Accounts {
 
     synchronized boolean exists(String name) { return data.has(key(name)); }
 
-    synchronized boolean register(String name, String password) throws Exception {
+    /** The slow hashing happens outside the lock, because the game thread asks exists() whenever someone joins. */
+    boolean register(String name, String password) throws Exception {
         if (exists(name)) return false;
         byte[] salt = new byte[16];
         new SecureRandom().nextBytes(salt);
         JsonObject o = new JsonObject();
         o.addProperty("salt", Base64.getEncoder().encodeToString(salt));
         o.addProperty("hash", Base64.getEncoder().encodeToString(hash(password, salt)));
-        data.add(key(name), o);
-        Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
-        Files.writeString(tmp, data.toString());
-        Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+        synchronized (this) {
+            if (exists(name)) return false;
+            data.add(key(name), o);
+            try {
+                Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
+                Files.writeString(tmp, data.toString());
+                Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException e) { data.remove(key(name)); throw e; } // not saved, so not registered
+        }
         return true;
     }
 
