@@ -130,23 +130,43 @@ public final class AIGovernor extends JavaPlugin {
         return true;
     }
 
-    private final Map<UUID, Integer> badLogins = new HashMap<>();
+    /** Wrong passwords per address and name, so reconnecting doesn't give more guesses and nobody can lock out an owner elsewhere. */
+    private record Tries(int count, long until) {}
+    private final Map<String, Tries> badLogins = new HashMap<>();
+    private final Set<UUID> checking = new HashSet<>();
+    private static final long HOUR = 3600_000;
+
+    /** Ask for a password, and send away whoever never gives one: they'd hold a slot and someone's name. */
+    void askPassword(Player p) {
+        p.sendMessage(accounts.exists(p.getName()) ? "§eWelcome back. Use /login <password>" : "§ePick a password: /register <password>");
+        getServer().getScheduler().runTaskLater(this, () -> { if (p.isConnected() && locked(p)) p.kickPlayer("You didn't log in. Join again when you're ready."); }, 90 * 20L);
+    }
 
     private void auth(Player p, String what, String[] args) {
         if (!internetMode) { p.sendMessage("§7No password needed on this server."); return; }
         if (!locked(p)) { p.sendMessage("§7You're already logged in."); return; }
         if (args.length != 1 || args[0].length() < 6) { p.sendMessage("§eUse /" + what + " <password> (6+ characters, no spaces)"); return; }
-        String pw = args[0];
+        String pw = args[0], who = (p.getAddress() == null ? "" : p.getAddress().getAddress().getHostAddress()) + " " + p.getName().toLowerCase(Locale.ROOT);
+        long now = System.currentTimeMillis();
+        badLogins.values().removeIf(t -> t.until < now - HOUR);
+        Tries before = badLogins.getOrDefault(who, new Tries(0, now));
+        if (before.until > now) { p.sendMessage("§cToo many wrong passwords. Try again in " + ((before.until - now) / 1000 + 1) + " seconds."); return; }
+        if (!checking.add(p.getUniqueId())) return; // one guess at a time
         getServer().getScheduler().runTaskAsynchronously(this, () -> {
-            boolean ok;
+            Boolean ok;
             try { ok = what.equals("register") ? accounts.register(p.getName(), pw) : accounts.check(p.getName(), pw); }
-            catch (Exception e) { getLogger().warning("Login error: " + e); ok = false; }
-            final boolean good = ok;
+            catch (Exception e) { getLogger().warning("Login error: " + e); ok = null; }
+            final Boolean good = ok;
             getServer().getScheduler().runTask(this, () -> {
-                if (!p.isOnline()) return;
-                if (good) { badLogins.remove(p.getUniqueId()); loggedIn.add(p.getUniqueId()); p.sendMessage("§aWelcome, " + p.getName() + "."); Events.sendJoin(this, p); }
-                else if (what.equals("register")) p.sendMessage("§cThat name is taken. Use /login <password>");
-                else if (badLogins.merge(p.getUniqueId(), 1, Integer::sum) >= 5) { badLogins.remove(p.getUniqueId()); p.kickPlayer("Too many wrong passwords."); }
+                checking.remove(p.getUniqueId());
+                boolean wrong = good != null && !good && what.equals("login");
+                int n = before.count + 1; // counted even if they already left
+                if (wrong) badLogins.put(who, new Tries(n, System.currentTimeMillis() + (n < 5 ? 0 : Math.min(900_000L, 60_000L << Math.min(n - 5, 4)))));
+                if (!p.isConnected()) return;
+                if (good == null) p.sendMessage("§cThat didn't work. Please try again.");
+                else if (good) { badLogins.remove(who); loggedIn.add(p.getUniqueId()); p.sendMessage("§aWelcome, " + p.getName() + "."); Events.sendJoin(this, p); }
+                else if (!wrong) p.sendMessage("§cThat name is taken. Use /login <password>");
+                else if (n >= 5) p.kickPlayer("Too many wrong passwords.");
                 else p.sendMessage("§cWrong password.");
             });
         });

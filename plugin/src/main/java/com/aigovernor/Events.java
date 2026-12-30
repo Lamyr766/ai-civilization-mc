@@ -48,7 +48,8 @@ final class Events implements Listener {
     @EventHandler(priority = EventPriority.LOWEST) public void preLogin(AsyncPlayerPreLoginEvent e) {
         String n = e.getName().toLowerCase(Locale.ROOT);
         if (g.citizens.containsKey(n)) {
-            Long until = g.tickets.remove(n);
+            // Bots join from this PC. Anyone else is turned away without using up the ticket.
+            Long until = e.getAddress().isLoopbackAddress() ? g.tickets.remove(n) : null;
             if (until == null || until < System.currentTimeMillis())
                 e.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER, "That name belongs to a citizen of this town.");
             return;
@@ -62,7 +63,7 @@ final class Events implements Listener {
         Player p = e.getPlayer();
         if (g.isCitizen(p)) { e.setJoinMessage(null); g.ops.dress(p); if (!p.hasPlayedBefore() && g.spawnOf(p) != null) p.teleport(g.spawnOf(p)); return; }
         if (!p.hasPlayedBefore() && g.spawnOf(p) != null) p.teleport(g.spawnOf(p));
-        if (g.locked(p)) p.sendMessage(g.accounts.exists(p.getName()) ? "§eWelcome back. Use /login <password>" : "§ePick a password: /register <password>");
+        if (g.locked(p)) { p.leaveVehicle(); g.askPassword(p); }
         else sendJoin(g, p);
     }
     @EventHandler public void quit(PlayerQuitEvent e) {
@@ -79,6 +80,7 @@ final class Events implements Listener {
     }
     @EventHandler public void interact(PlayerInteractEvent e) { if (held(e.getPlayer())) e.setCancelled(true); }
     @EventHandler public void entity(PlayerInteractEntityEvent e) { if (held(e.getPlayer())) e.setCancelled(true); }
+    @EventHandler public void entity(PlayerInteractAtEntityEvent e) { if (held(e.getPlayer())) e.setCancelled(true); } // armour stands
     @EventHandler public void drop(PlayerDropItemEvent e) { if (g.locked(e.getPlayer())) e.setCancelled(true); }
     @EventHandler public void inv(InventoryClickEvent e) { if (e.getWhoClicked() instanceof Player p && g.locked(p)) e.setCancelled(true); }
     @EventHandler public void pickup(EntityPickupItemEvent e) { if (e.getEntity() instanceof Player p && g.locked(p)) e.setCancelled(true); }
@@ -100,6 +102,7 @@ final class Events implements Listener {
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true) public void chat(AsyncPlayerChatEvent e) {
         Player p = e.getPlayer();
         if (g.locked(p)) { e.setCancelled(true); return; }
+        e.getRecipients().removeIf(g::locked);
         if (!g.isCitizen(p)) { String msg = e.getMessage(); g.getServer().getScheduler().runTask(g, () -> say(g, "chat", p, msg)); }
     }
     @EventHandler public void death(PlayerDeathEvent e) {

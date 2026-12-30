@@ -99,6 +99,9 @@ final class Ops {
                     JsonObject c = e.getAsJsonObject();
                     String key = s(c, "name").toLowerCase(Locale.ROOT);
                     now.add(key);
+                    // Someone else already here under a newborn's name must not be taken for that citizen.
+                    Player taken = g.citizens.containsKey(key) ? null : g.getServer().getPlayerExact(key);
+                    if (taken != null) taken.kickPlayer("That name now belongs to a citizen of this town.");
                     g.citizens.put(key, s(c, "town"));
                     scales.put(key, c.get("scale").getAsDouble());
                     colors.put(s(c, "name").toLowerCase(Locale.ROOT), Integer.parseInt(s(c, "color").substring(1), 16));
@@ -107,7 +110,9 @@ final class Ops {
                 g.getServer().getOnlinePlayers().forEach(this::dress);
                 Path dir = g.getDataFolder().toPath();
                 Files.write(dir.resolve("citizens.txt"), now);
+                boolean was = g.internetMode;
                 g.internetMode = o.get("internetMode").getAsBoolean();
+                if (!was) g.getServer().getOnlinePlayers().stream().filter(g::locked).forEach(g::askPassword);
                 if (g.internetMode) Files.writeString(dir.resolve("internet-mode"), "on"); else Files.deleteIfExists(dir.resolve("internet-mode"));
                 completions.clear();
                 for (var e : o.getAsJsonObject("completions").entrySet()) {
