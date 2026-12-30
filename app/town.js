@@ -25,6 +25,9 @@ const PAY = { wood: .25, stone: .2, ore: 1, food: .8 };
 
 const low = s => String(s).toLowerCase();
 const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+const COMMON = new Set('the and you for are was his her him she its our with that this have has had what said from they your about will would could there here them then just like know some how who why can not but les des une est que qui pour avec dans vous mon pas'.split(' '));
+/** The telling words in a text. Names count in parts too, so "Pete" finds PixelPete. */
+const keywords = s => new Set((low(String(s).replace(/(\p{Ll})(?=\p{Lu})/gu, '$1 ')).match(/[\p{L}\d_]{3,}/gu) || []).filter(w => !COMMON.has(w)));
 
 class Town extends EventEmitter {
   constructor(bridge, { id = 'home', founders = HOME_FOUNDERS.slice(0, config.citizens), leader, name } = {}) {
@@ -86,15 +89,16 @@ class Town extends EventEmitter {
   // ---- memory: recent, important and relevant things come back first ----
   mind(name) { return this.gone(name) ? { events: [], beliefs: [], weight: 0 } : this.state.minds[low(name)] ||= { events: [], beliefs: [], weight: 0 }; }
   remember(name, text, imp = 3) {
-    const m = this.mind(name);
+    const m = this.mind(name), gist = x => imp > 3 ? x : x.replace(/\d+/g, '#'), same = m.events.findIndex(e => gist(e.text) === gist(text.slice(0, 220)));
+    if (same >= 0) m.events.splice(same, 1); // routine days blur into one, leaving room for what matters
     m.events.push({ t: Date.now(), day: this.state.day, text: text.slice(0, 220), imp }); m.weight += imp;
-    if (m.events.length > 80) { const now = Date.now(); let worst = 0, ws = 1e9; m.events.slice(0, -10).forEach((e, i) => { const s = e.imp - (now - e.t) / 36e5; if (s < ws) { ws = s; worst = i; } }); m.events.splice(worst, 1); }
+    if (m.events.length > 80) { let worst = 0, ws = 1e9; m.events.slice(0, -10).forEach((e, i) => { const s = e.imp - (this.state.day - e.day) * .3; if (s < ws) { ws = s; worst = i; } }); m.events.splice(worst, 1); }
     this.touch();
   }
   recall(name, about = '', n = 6) {
-    const words = new Set(low(about).match(/[\p{L}\d_]{4,}/gu) || []), now = Date.now();
+    const words = keywords(about), now = Date.now(), day = this.state.day;
     return this.mind(name).events
-      .map(e => ({ e, s: e.imp * .6 + 5 * Math.exp(-(now - e.t) / 18e5) + 3 * (low(e.text).match(/[\p{L}\d_]{4,}/gu) || []).filter(w => words.has(w)).length }))
+      .map(e => ({ e, s: e.imp * .6 + 3 * Math.exp(-(now - e.t) / 18e5) + 3 * .6 ** (day - e.day) + 3 * [...keywords(e.text)].filter(w => words.has(w)).length }))
       .sort((a, b) => b.s - a.s).slice(0, n).sort((a, b) => a.e.t - b.e.t).map(x => `Day ${x.e.day}: ${x.e.text}`);
   }
 

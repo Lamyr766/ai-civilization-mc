@@ -76,7 +76,7 @@ class Family {
     const t = this.town, s = t.state, k = low(c.name), kids = this.children(c), heirs = [this.get(c.spouse), ...kids].filter(Boolean);
     const words = await this.society.line(c, `You are ${c.age} and dying peacefully in bed, surrounded by ${heirs.map(h => h.name).join(', ') || 'friends'}. Say your last words in one short sentence.`, 'Look after the town. It was a good life.');
     const purse = t.person(c.name).gold, share = Math.floor(purse / (heirs.length || 1)), wisdom = t.mind(c.name).beliefs.at(-1);
-    s.roster = s.roster.filter(x => x !== c);
+    s.roster = s.roster.filter(x => x !== c); this.society.said.delete(c.name);
     (s.ancestors ||= []).push({ name: c.name, role: c.role, color: c.color, age: c.age, day: s.day, parents: c.parents, spouse: c.spouse, words });
     for (const h of heirs) { t.gold(h.name, share + (h === heirs[0] ? purse - share * heirs.length : 0)); t.remember(h.name, `${c.name} died. Their last words were "${words}"`, 10); if (wisdom && kids.includes(h)) t.mind(h.name).beliefs = [...t.mind(h.name).beliefs, `${c.name} taught me: ${wisdom}`].slice(-4); }
     if (!heirs.length) s.treasury += purse;

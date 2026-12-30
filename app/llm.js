@@ -98,7 +98,7 @@ function validate(o, schema) {
   return out;
 }
 function clean(s, max) {
-  s = s.replace(/[\u0000-\u001f§*{}]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^["'“]+|["'”]?[\s,]*$/g, '').trim();
+  s = s.split(/["”],\s*"\w*(?:"\s*:|\s*$)/)[0].replace(/[\u0000-\u001f§*{}]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^["'“]+|["'”]?[\s,]*$/g, '').trim();
   if (s.length <= max && (s.length < max - 2 || /[.!?…"')\]]$/.test(s))) return s; // right at the limit without an ending means the model was cut off
   const cut = s.slice(0, max), end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '));
   return end > max * .4 ? cut.slice(0, end + 1) : cut.slice(0, cut.lastIndexOf(' ')) + '…';
